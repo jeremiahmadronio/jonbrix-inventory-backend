@@ -1,0 +1,17 @@
+#ENVIRONMENT VARIABLES
+.env
+*.env
+!.env.example
+
+#IDE & OS
+.idea/
+.vscode/
+.iml
+.DS.Store
+
+#JAVA /MAVEN
+**/target/
+*.log
+
+#PHYTON
+*.pyc
