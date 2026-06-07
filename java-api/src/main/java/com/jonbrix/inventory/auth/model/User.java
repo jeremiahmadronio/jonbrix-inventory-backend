@@ -1,5 +1,6 @@
 package com.jonbrix.inventory.auth.model;
 
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -23,6 +24,7 @@ public class User {
     @Column(name = "username", nullable = false, length = 100)
     private String username;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "full_name", nullable = false, length = 255)
     private String fullName;
 
@@ -32,6 +34,7 @@ public class User {
     @Column(name = "email", unique = true, length = 255)
     private String email;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "address", columnDefinition = "TEXT")
     private String address;
 
@@ -61,6 +64,7 @@ public class User {
     @Builder.Default
     private Boolean totpEnabled = false;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "totp_secret", length = 255)
     private String totpSecret;
 
@@ -70,6 +74,7 @@ public class User {
     @Column(name = "session_last_active")
     private OffsetDateTime sessionLastActive;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "session_device_info", columnDefinition = "TEXT")
     private String sessionDeviceInfo;
 

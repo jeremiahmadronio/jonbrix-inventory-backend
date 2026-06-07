@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.inventory.model;
 
 import com.jonbrix.inventory.auth.model.User;
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -46,6 +47,7 @@ public class InventoryStockEvent {
     @Column(name = "reference_id", length = 50)
     private String referenceId;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "reason", columnDefinition = "TEXT")
     private String reason;
 

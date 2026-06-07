@@ -67,7 +67,7 @@ CREATE TABLE suppliers (
     supplier_name  VARCHAR(255) NOT NULL,
     address        TEXT,
     email          VARCHAR(255),
-    contact_number VARCHAR(50),
+    contact_number VARCHAR(255),
     status         VARCHAR(30) NOT NULL DEFAULT 'Active',
     created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at     TIMESTAMPTZ,
@@ -192,7 +192,7 @@ CREATE TABLE pos_terminals (
 CREATE TABLE customers (
     customer_id    BIGSERIAL PRIMARY KEY,
     full_name      VARCHAR(255) NOT NULL,
-    contact_number VARCHAR(50),
+    contact_number VARCHAR(255),
     address        TEXT,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at     TIMESTAMPTZ,

@@ -1,5 +1,6 @@
 package com.jonbrix.inventory.sales.model;
 
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -38,6 +39,7 @@ public class Payment {
     @Builder.Default
     private String paymentStatus = "Paid";
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "paymongo_source_id", length = 255)
     private String paymongoSourceId;
 

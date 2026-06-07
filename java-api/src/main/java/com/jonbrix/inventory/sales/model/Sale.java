@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.sales.model;
 
 import com.jonbrix.inventory.auth.model.User;
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -60,6 +61,7 @@ public class Sale {
     @Column(name = "voided_at")
     private OffsetDateTime voidedAt;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "void_reason", columnDefinition = "TEXT")
     private String voidReason;
 

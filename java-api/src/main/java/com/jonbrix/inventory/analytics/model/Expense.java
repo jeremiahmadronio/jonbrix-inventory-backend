@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.analytics.model;
 
 import com.jonbrix.inventory.auth.model.User;
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -26,6 +27,7 @@ public class Expense {
     @Column(name = "amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal amount;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "description", nullable = false, columnDefinition = "TEXT")
     private String description;
 

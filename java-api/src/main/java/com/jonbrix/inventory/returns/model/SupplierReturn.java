@@ -2,6 +2,7 @@ package com.jonbrix.inventory.returns.model;
 
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.catalog.model.Supplier;
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -32,6 +33,7 @@ public class SupplierReturn {
     @Builder.Default
     private String status = "Pending";
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "reason", nullable = false, columnDefinition = "TEXT")
     @Builder.Default
     private String reason = "";

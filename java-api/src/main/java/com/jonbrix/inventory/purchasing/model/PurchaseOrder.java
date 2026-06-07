@@ -2,6 +2,7 @@ package com.jonbrix.inventory.purchasing.model;
 
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.catalog.model.Supplier;
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -43,6 +44,7 @@ public class PurchaseOrder {
     @Column(name = "expected_delivery")
     private LocalDate expectedDelivery;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 
@@ -53,6 +55,7 @@ public class PurchaseOrder {
     @Column(name = "voided_at")
     private OffsetDateTime voidedAt;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "void_reason", columnDefinition = "TEXT")
     private String voidReason;
 

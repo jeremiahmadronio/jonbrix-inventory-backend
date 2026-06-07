@@ -1,5 +1,6 @@
 package com.jonbrix.inventory.catalog.model;
 
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -23,13 +24,16 @@ public class Supplier {
     @Column(name = "supplier_name", nullable = false, length = 255)
     private String supplierName;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "address", columnDefinition = "TEXT")
     private String address;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "email", length = 255)
     private String email;
 
-    @Column(name = "contact_number", length = 50)
+    @Convert(converter = AesStringConverter.class)
+    @Column(name = "contact_number", length = 255)
     private String contactNumber;
 
     @Column(name = "status", nullable = false, length = 30)

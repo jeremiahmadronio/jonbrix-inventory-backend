@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.mechanics.model;
 
 import com.jonbrix.inventory.auth.model.User;
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -33,6 +34,7 @@ public class MechanicPayout {
     @JoinColumn(name = "processed_by")
     private User processedBy;
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 

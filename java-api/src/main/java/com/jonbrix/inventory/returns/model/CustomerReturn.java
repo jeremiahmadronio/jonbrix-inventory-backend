@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.returns.model;
 
 import com.jonbrix.inventory.sales.model.Sale;
+import com.jonbrix.inventory.shared.security.AesStringConverter;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -43,6 +44,7 @@ public class CustomerReturn {
     @Builder.Default
     private String status = "Pending";
 
+    @Convert(converter = AesStringConverter.class)
     @Column(name = "reason", columnDefinition = "TEXT")
     private String reason;
 
