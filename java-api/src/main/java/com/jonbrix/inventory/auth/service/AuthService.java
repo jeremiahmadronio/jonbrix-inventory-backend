@@ -1,0 +1,250 @@
+package com.jonbrix.inventory.auth.service;
+
+import com.jonbrix.inventory.auth.dto.AuthUserResponse;
+import com.jonbrix.inventory.auth.dto.LoginRequest;
+import com.jonbrix.inventory.auth.dto.LoginResponse;
+import com.jonbrix.inventory.auth.model.Permission;
+import com.jonbrix.inventory.auth.model.User;
+import com.jonbrix.inventory.auth.repository.UserRepository;
+import com.jonbrix.inventory.shared.audit.model.AuditLog;
+import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
+import com.jonbrix.inventory.shared.exception.ForbiddenException;
+import com.jonbrix.inventory.shared.exception.UnauthorizedException;
+import com.jonbrix.inventory.shared.security.JwtService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+    private static final int MAX_FAILED_ATTEMPTS = 4;
+    private static final long ACTIVE_SESSION_WINDOW_SECONDS = 60;
+    private static final Pattern EMPLOYEE_CODE_PATTERN =
+            Pattern.compile("^(?:EMP-?)?(\\d+)$", Pattern.CASE_INSENSITIVE);
+
+    private final UserRepository userRepository;
+    private final AuditLogRepository auditLogRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+
+    @Value("${app.auth.root-admin-username:rootadmin}")
+    private String rootAdminUsername;
+
+    @Transactional(noRollbackFor = {UnauthorizedException.class, ForbiddenException.class})
+    public LoginResponse login(LoginRequest request, String deviceInfo) {
+        String identifier = request.getUsername().trim();
+        User user = findUserByIdentifier(identifier)
+                .orElseThrow(() -> new UnauthorizedException("Invalid username or password"));
+
+        if (!Boolean.TRUE.equals(user.getIsActive())) {
+            throw new ForbiddenException("This account is inactive");
+        }
+
+        String storedHash = user.getPasswordHash();
+        if (storedHash == null || storedHash.isBlank()
+                || !passwordEncoder.matches(request.getPassword(), storedHash)) {
+            handleFailedLogin(user);
+            throw new UnauthorizedException("Invalid username or password");
+        }
+
+        if (user.getFailedAttempts() != null && user.getFailedAttempts() > 0) {
+            user.setFailedAttempts(0);
+        }
+
+        boolean rootAdmin = isRootAdmin(user);
+        OffsetDateTime now = OffsetDateTime.now();
+        String normalizedDevice = normalizeDeviceInfo(deviceInfo);
+
+        // Single active session enforcement (matches InvenSight reference behavior)
+        if (!rootAdmin
+                && !request.isForceDisconnect()
+                && user.getCurrentSessionToken() != null
+                && !user.getCurrentSessionToken().isBlank()
+                && user.getSessionLastActive() != null) {
+            long secondsSinceActive = Duration.between(user.getSessionLastActive(), now).getSeconds();
+            String existingDevice = normalizeDeviceInfo(user.getSessionDeviceInfo());
+            if (secondsSinceActive <= ACTIVE_SESSION_WINDOW_SECONDS
+                    && !existingDevice.isBlank()
+                    && !existingDevice.equals(normalizedDevice)) {
+                throw new DuplicateResourceException(
+                        "This account is currently active on another device. Confirm force disconnect to continue."
+                );
+            }
+        }
+
+        String sessionToken = UUID.randomUUID().toString();
+        String roleName = user.getRole() != null ? user.getRole().getRoleName() : "USER";
+        String accessToken = jwtService.generateToken(user.getUsername(), roleName);
+
+        user.setCurrentSessionToken(sessionToken);
+        user.setSessionLastActive(now);
+        user.setSessionDeviceInfo(normalizedDevice);
+        user.setLastLoginAt(now);
+        userRepository.save(user);
+
+        recordAudit(
+                user,
+                "LOGIN",
+                "User '" + user.getUsername() + "' logged into the system"
+        );
+
+        return LoginResponse.builder()
+                .accessToken(accessToken)
+                .sessionToken(sessionToken)
+                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
+                .totpEnabled(Boolean.TRUE.equals(user.getTotpEnabled()))
+                .user(toAuthUserResponse(user, rootAdmin))
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public AuthUserResponse getCurrentUser(String username) {
+        User user = userRepository.findActiveByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new UnauthorizedException("Authenticated user not found"));
+
+        if (!Boolean.TRUE.equals(user.getIsActive())) {
+            throw new ForbiddenException("This account is inactive");
+        }
+
+        return toAuthUserResponse(user, isRootAdmin(user));
+    }
+
+    @Transactional
+    public void logout(String username, String reason) {
+        User user = userRepository.findActiveByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new UnauthorizedException("Authenticated user not found"));
+
+        user.setCurrentSessionToken(null);
+        user.setSessionLastActive(null);
+        user.setSessionDeviceInfo(null);
+        userRepository.save(user);
+
+        String logoutReason = (reason != null && !reason.isBlank()) ? reason.trim() : "Manual logout";
+        recordAudit(
+                user,
+                "LOGOUT",
+                "User '" + user.getUsername() + "' logged out of the system (" + logoutReason + ")"
+        );
+    }
+
+    @Transactional
+    public void heartbeat(String username) {
+        User user = userRepository.findActiveByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new UnauthorizedException("Authenticated user not found"));
+
+        user.setSessionLastActive(OffsetDateTime.now());
+        userRepository.save(user);
+    }
+
+    private Optional<User> findUserByIdentifier(String identifier) {
+        Optional<User> byUsername = userRepository.findActiveByUsernameIgnoreCase(identifier);
+        if (byUsername.isPresent()) {
+            return byUsername;
+        }
+
+        Optional<User> byExactCode = userRepository.findActiveByEmployeeCodeIgnoreCase(identifier);
+        if (byExactCode.isPresent()) {
+            return byExactCode;
+        }
+
+        Matcher matcher = EMPLOYEE_CODE_PATTERN.matcher(identifier);
+        if (matcher.matches()) {
+            String digits = matcher.group(1);
+            Optional<User> withDash = userRepository.findActiveByEmployeeCodeIgnoreCase("EMP-" + digits);
+            if (withDash.isPresent()) {
+                return withDash;
+            }
+            Optional<User> withoutDash = userRepository.findActiveByEmployeeCodeIgnoreCase("EMP" + digits);
+            if (withoutDash.isPresent()) {
+                return withoutDash;
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private void handleFailedLogin(User user) {
+        int nextAttempts = (user.getFailedAttempts() == null ? 0 : user.getFailedAttempts()) + 1;
+        user.setFailedAttempts(nextAttempts);
+
+        if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
+            user.setIsActive(false);
+            userRepository.save(user);
+            recordAudit(
+                    user,
+                    "ACCOUNT_LOCKOUT",
+                    "Account deactivated after " + nextAttempts + " failed login attempts."
+            );
+        } else {
+            userRepository.save(user);
+            recordAudit(
+                    user,
+                    "FAILED_LOGIN",
+                    "Failed login attempt (" + nextAttempts + "/" + MAX_FAILED_ATTEMPTS + ")"
+            );
+        }
+    }
+
+    private boolean isRootAdmin(User user) {
+        if (user.getUsername() == null) {
+            return false;
+        }
+        String uname = user.getUsername().trim().toLowerCase();
+        String configuredRoot = rootAdminUsername == null ? "rootadmin" : rootAdminUsername.trim().toLowerCase();
+        return uname.equals(configuredRoot) || uname.equals("rootadmin");
+    }
+
+    private String normalizeDeviceInfo(String deviceInfo) {
+        return deviceInfo == null ? "" : deviceInfo.trim();
+    }
+
+    private void recordAudit(User user, String action, String details) {
+        AuditLog log = AuditLog.builder()
+                .user(user)
+                .action(action)
+                .entityType("user")
+                .entityId(user.getUserId())
+                .details(details)
+                .build();
+        auditLogRepository.save(log);
+    }
+
+    private AuthUserResponse toAuthUserResponse(User user, boolean rootAdmin) {
+        Map<String, List<String>> permissionsMap = new LinkedHashMap<>();
+        if (user.getRole() != null && user.getRole().getPermissions() != null) {
+            for (Permission permission : user.getRole().getPermissions()) {
+                permissionsMap
+                        .computeIfAbsent(permission.getModuleName(), k -> new ArrayList<>())
+                        .add(permission.getActionName());
+            }
+        }
+
+        return AuthUserResponse.builder()
+                .userId(user.getUserId())
+                .username(user.getUsername())
+                .fullName(user.getFullName())
+                .employeeCode(user.getEmployeeCode())
+                .email(user.getEmail())
+                .role(user.getRole() != null ? user.getRole().getRoleName() : null)
+                .avatarUrl(user.getAvatarUrl())
+                .isRootAdmin(rootAdmin)
+                .permissions(permissionsMap)
+                .build();
+    }
+}
