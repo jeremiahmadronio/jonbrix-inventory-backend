@@ -43,7 +43,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
-    @Value("${app.auth.root-admin-username:rootadmin}")
+    @Value("${app.auth.root-admin-username}")
     private String rootAdminUsername;
 
     @Transactional(noRollbackFor = {UnauthorizedException.class, ForbiddenException.class})
@@ -202,12 +202,12 @@ public class AuthService {
     }
 
     private boolean isRootAdmin(User user) {
-        if (user.getUsername() == null) {
+        if (user.getUsername() == null || rootAdminUsername == null || rootAdminUsername.isBlank()) {
             return false;
         }
         String uname = user.getUsername().trim().toLowerCase();
-        String configuredRoot = rootAdminUsername == null ? "rootadmin" : rootAdminUsername.trim().toLowerCase();
-        return uname.equals(configuredRoot) || uname.equals("rootadmin");
+        String configuredRoot = rootAdminUsername.trim().toLowerCase();
+        return uname.equals(configuredRoot);
     }
 
     private String normalizeDeviceInfo(String deviceInfo) {
