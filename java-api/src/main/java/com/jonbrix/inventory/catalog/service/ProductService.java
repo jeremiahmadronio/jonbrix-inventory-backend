@@ -2,6 +2,7 @@ package com.jonbrix.inventory.catalog.service;
 
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
+import com.jonbrix.inventory.catalog.dto.ProductBulkImportResponse;
 import com.jonbrix.inventory.catalog.dto.ProductDetailsResponse;
 import com.jonbrix.inventory.catalog.dto.ProductPageResponse;
 import com.jonbrix.inventory.catalog.dto.ProductPriceHistoryDto;
@@ -31,9 +32,14 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -47,6 +53,19 @@ public class ProductService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int DEFAULT_REORDER_LEVEL = 10;
+    private static final int MAX_IMPORT_ROWS = 500;
+    private static final long MAX_IMPORT_BYTES = 2L * 1024 * 1024;
+    private static final List<String> CSV_HEADERS = List.of(
+            "Product Name",
+            "Category",
+            "Specific Category",
+            "Supplier",
+            "Unit",
+            "Unit Cost",
+            "Retail Price",
+            "Initial Stock",
+            "Status"
+    );
 
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
@@ -123,15 +142,22 @@ public class ProductService {
     }
 
     @Transactional(readOnly = true)
-    public ProductDetailsResponse getProductDetails(Long productId) {
+    public ProductDetailsResponse getProductDetails(Long productId, int historyPage, int historySize) {
         Product product = productRepository.findActiveByIdWithRelations(productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found."));
 
         Inventory inventory = inventoryRepository.findByProductProductId(productId).orElse(null);
 
-        List<ProductPriceHistoryDto> history = priceHistoryRepository.findByProductIdWithUser(productId)
+        int safePage = Math.max(1, historyPage);
+        int safeSize = Math.min(Math.max(1, historySize), 50);
+
+        Page<ProductPriceHistory> historyResult = priceHistoryRepository.findPageByProductId(
+                productId,
+                PageRequest.of(safePage - 1, safeSize)
+        );
+
+        List<ProductPriceHistoryDto> history = historyResult.getContent()
                 .stream()
-                .limit(10)
                 .map(h -> ProductPriceHistoryDto.builder()
                         .historyId(h.getHistoryId())
                         .oldPrice(h.getOldPrice())
@@ -172,6 +198,10 @@ public class ProductService {
                 .reorderLevel(inventory != null ? inventory.getReorderLevel() : DEFAULT_REORDER_LEVEL)
                 .createdAt(product.getCreatedAt())
                 .priceHistory(history)
+                .historyPage(safePage)
+                .historySize(safeSize)
+                .historyTotalItems(historyResult.getTotalElements())
+                .historyTotalPages(Math.max(1, historyResult.getTotalPages()))
                 .build();
     }
 
@@ -330,6 +360,346 @@ public class ProductService {
 
         recordAudit(resolveActor(actorUsername), "TRASH_PRODUCT", productId,
                 "Moved product to trash: " + product.getProductName() + " (" + product.getSku() + ")");
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] generateCsvTemplate() {
+        List<Category> categories = categoryRepository.findAllByOrderByCategoryNameAsc();
+        List<Supplier> suppliers = supplierRepository.findAllActiveOnly();
+
+        String sampleCategory = categories.isEmpty()
+                ? "Brake System"
+                : categories.get(0).getCategoryName();
+
+        String sampleSpecific = "";
+        if (!categories.isEmpty()) {
+            List<SpecificCategory> subs = specificCategoryRepository
+                    .findByCategoryCategoryIdOrderByNameAsc(categories.get(0).getCategoryId());
+            if (!subs.isEmpty()) {
+                sampleSpecific = subs.get(0).getName();
+            }
+        }
+
+        String sampleSupplier = suppliers.isEmpty()
+                ? "Sample Supplier"
+                : suppliers.get(0).getSupplierName();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append('\uFEFF');
+        sb.append(String.join(",", CSV_HEADERS)).append("\r\n");
+        sb.append(String.join(",",
+                escapeCsv("Sample Brake Pad"),
+                escapeCsv(sampleCategory),
+                escapeCsv(sampleSpecific),
+                escapeCsv(sampleSupplier),
+                escapeCsv("Piece"),
+                "250.00",
+                "350.00",
+                "20",
+                "Active"
+        )).append("\r\n");
+
+        return sb.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Transactional
+    public ProductBulkImportResponse importProductsCsv(MultipartFile file, String actorUsername) {
+        if (file == null || file.isEmpty()) {
+            throw new BadRequestException("Please select a CSV file to import.");
+        }
+        if (file.getSize() > MAX_IMPORT_BYTES) {
+            throw new BadRequestException("CSV file must not exceed 2 MB.");
+        }
+        String originalName = file.getOriginalFilename();
+        if (originalName != null && !originalName.toLowerCase().endsWith(".csv")) {
+            throw new BadRequestException("Only .csv files are supported.");
+        }
+
+        List<String> lines = readCsvLines(file);
+        if (lines.isEmpty()) {
+            throw new BadRequestException("The uploaded CSV file is empty.");
+        }
+
+        List<String> headers = parseCsvRow(stripBom(lines.get(0)));
+        if (!headersMatchTemplate(headers)) {
+            throw new BadRequestException(
+                    "Invalid CSV template. Expected columns: " + String.join(", ", CSV_HEADERS)
+            );
+        }
+
+        Map<String, Category> categoryByName = new HashMap<>();
+        for (Category c : categoryRepository.findAllByOrderByCategoryNameAsc()) {
+            categoryByName.put(c.getCategoryName().trim().toLowerCase(), c);
+        }
+
+        Map<String, SpecificCategory> specificByKey = new HashMap<>();
+        for (SpecificCategory sc : specificCategoryRepository.findAllByOrderByNameAsc()) {
+            String key = sc.getCategory().getCategoryId() + "|" + sc.getName().trim().toLowerCase();
+            specificByKey.put(key, sc);
+        }
+
+        Map<String, Supplier> supplierByName = new HashMap<>();
+        for (Supplier s : supplierRepository.findAllActive()) {
+            supplierByName.put(s.getSupplierName().trim().toLowerCase(), s);
+        }
+
+        User actor = resolveActor(actorUsername);
+        List<ProductBulkImportResponse.RowError> errors = new ArrayList<>();
+        int totalRows = 0;
+        int importedCount = 0;
+
+        for (int i = 1; i < lines.size(); i++) {
+            String rawLine = lines.get(i);
+            if (rawLine == null || rawLine.trim().isEmpty()) {
+                continue;
+            }
+            totalRows++;
+            if (totalRows > MAX_IMPORT_ROWS) {
+                throw new BadRequestException(
+                        "CSV import is limited to " + MAX_IMPORT_ROWS + " rows per upload."
+                );
+            }
+
+            int rowNumber = i + 1;
+            List<String> cols = parseCsvRow(rawLine);
+            String productName = getCol(cols, 0);
+            String categoryName = getCol(cols, 1);
+            String specificName = getCol(cols, 2);
+            String supplierName = getCol(cols, 3);
+            String unitRaw = getCol(cols, 4);
+            String unitCostRaw = getCol(cols, 5);
+            String retailPriceRaw = getCol(cols, 6);
+            String stockRaw = getCol(cols, 7);
+            String statusRaw = getCol(cols, 8);
+
+            String validationError = null;
+            Category category = null;
+            SpecificCategory specificCategory = null;
+            Supplier supplier = null;
+            BigDecimal unitPrice = null;
+            BigDecimal posPrice = null;
+            int initialStock = 0;
+            String status = "Active";
+            String unit = unitRaw.isEmpty() ? "Piece" : unitRaw;
+
+            if (productName.isEmpty()) {
+                validationError = "Product Name is required.";
+            } else if (productName.length() > 120) {
+                validationError = "Product Name must not exceed 120 characters.";
+            } else if (unit.length() > 30) {
+                validationError = "Unit must not exceed 30 characters.";
+            } else if (categoryName.isEmpty()) {
+                validationError = "Category is required.";
+            } else {
+                category = categoryByName.get(categoryName.toLowerCase());
+                if (category == null) {
+                    validationError = "Category '" + categoryName + "' does not exist.";
+                }
+            }
+
+            if (validationError == null && !specificName.isEmpty()) {
+                String scKey = category.getCategoryId() + "|" + specificName.toLowerCase();
+                specificCategory = specificByKey.get(scKey);
+                if (specificCategory == null) {
+                    validationError = "Specific Category '" + specificName
+                            + "' not found under '" + category.getCategoryName() + "'.";
+                }
+            }
+
+            if (validationError == null) {
+                if (supplierName.isEmpty()) {
+                    validationError = "Supplier is required.";
+                } else {
+                    supplier = supplierByName.get(supplierName.toLowerCase());
+                    if (supplier == null) {
+                        validationError = "Supplier '" + supplierName + "' does not exist.";
+                    }
+                }
+            }
+
+            if (validationError == null) {
+                try {
+                    if (unitCostRaw.isEmpty()) {
+                        validationError = "Unit Cost is required.";
+                    } else {
+                        unitPrice = scaleMoney(new BigDecimal(unitCostRaw));
+                        if (unitPrice.compareTo(BigDecimal.ZERO) < 0) {
+                            validationError = "Unit Cost must be 0 or greater.";
+                        }
+                    }
+                } catch (NumberFormatException ex) {
+                    validationError = "Unit Cost must be a valid number.";
+                }
+            }
+
+            if (validationError == null) {
+                try {
+                    if (retailPriceRaw.isEmpty()) {
+                        posPrice = unitPrice;
+                    } else {
+                        posPrice = scaleMoney(new BigDecimal(retailPriceRaw));
+                        if (posPrice.compareTo(unitPrice) < 0) {
+                            validationError = "Retail Price cannot be lower than Unit Cost.";
+                        }
+                    }
+                } catch (NumberFormatException ex) {
+                    validationError = "Retail Price must be a valid number.";
+                }
+            }
+
+            if (validationError == null && !stockRaw.isEmpty()) {
+                try {
+                    initialStock = Integer.parseInt(stockRaw);
+                    if (initialStock < 0) {
+                        validationError = "Initial Stock must be 0 or greater.";
+                    }
+                } catch (NumberFormatException ex) {
+                    validationError = "Initial Stock must be a whole number.";
+                }
+            }
+
+            if (validationError == null && !statusRaw.isEmpty()) {
+                if ("Active".equalsIgnoreCase(statusRaw)) {
+                    status = "Active";
+                } else if ("Inactive".equalsIgnoreCase(statusRaw)) {
+                    status = "Inactive";
+                } else {
+                    validationError = "Status must be Active or Inactive.";
+                }
+            }
+
+            if (validationError != null) {
+                errors.add(ProductBulkImportResponse.RowError.builder()
+                        .rowNumber(rowNumber)
+                        .productName(productName.isEmpty() ? "(blank)" : productName)
+                        .reason(validationError)
+                        .build());
+                continue;
+            }
+
+            boolean isService = "Service".equalsIgnoreCase(unit);
+            int stockQty = isService ? 0 : initialStock;
+            String sku = generateUniqueSku(category.getCategoryName(), productName);
+
+            Product saved = productRepository.save(Product.builder()
+                    .sku(sku)
+                    .productName(productName)
+                    .category(category)
+                    .specificCategory(specificCategory)
+                    .supplier(supplier)
+                    .unitPrice(unitPrice)
+                    .posPrice(posPrice)
+                    .unitOfMeasurement(unit)
+                    .isService(isService)
+                    .status(status)
+                    .build());
+
+            inventoryRepository.save(Inventory.builder()
+                    .product(saved)
+                    .quantity(stockQty)
+                    .expected(stockQty)
+                    .actual(stockQty)
+                    .reorderLevel(DEFAULT_REORDER_LEVEL)
+                    .status("Active")
+                    .build());
+
+            priceHistoryRepository.save(ProductPriceHistory.builder()
+                    .product(saved)
+                    .oldPrice(null)
+                    .newPrice(unitPrice)
+                    .changedBy(actor)
+                    .build());
+
+            importedCount++;
+        }
+
+        if (totalRows == 0) {
+            throw new BadRequestException("No product rows found in the CSV file.");
+        }
+
+        if (importedCount > 0) {
+            recordAudit(actor, "BULK_IMPORT_PRODUCTS", null,
+                    "Imported " + importedCount + " of " + totalRows + " products via CSV");
+        }
+
+        return ProductBulkImportResponse.builder()
+                .totalRows(totalRows)
+                .importedCount(importedCount)
+                .failedCount(errors.size())
+                .errors(errors)
+                .build();
+    }
+
+    private List<String> readCsvLines(MultipartFile file) {
+        List<String> lines = new ArrayList<>();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                lines.add(line);
+            }
+        } catch (IOException ex) {
+            throw new BadRequestException("Unable to read the uploaded CSV file.");
+        }
+        return lines;
+    }
+
+    private String stripBom(String value) {
+        if (value != null && value.startsWith("\uFEFF")) {
+            return value.substring(1);
+        }
+        return value;
+    }
+
+    private boolean headersMatchTemplate(List<String> headers) {
+        if (headers.size() < CSV_HEADERS.size()) {
+            return false;
+        }
+        for (int i = 0; i < CSV_HEADERS.size(); i++) {
+            if (!CSV_HEADERS.get(i).equalsIgnoreCase(headers.get(i).trim())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private List<String> parseCsvRow(String line) {
+        List<String> result = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '"') {
+                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    current.append('"');
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
+            } else if (ch == ',' && !inQuotes) {
+                result.add(current.toString().trim());
+                current.setLength(0);
+            } else {
+                current.append(ch);
+            }
+        }
+        result.add(current.toString().trim());
+        return result;
+    }
+
+    private String getCol(List<String> cols, int index) {
+        if (index >= cols.size() || cols.get(index) == null) {
+            return "";
+        }
+        return cols.get(index).trim();
+    }
+
+    private String escapeCsv(String value) {
+        if (value == null) return "";
+        if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
     }
 
     private SpecificCategory resolveSpecificCategory(Long specificCategoryId, Long categoryId) {

@@ -28,4 +28,8 @@ public class ProductDetailsResponse {
     private Integer reorderLevel;
     private OffsetDateTime createdAt;
     private List<ProductPriceHistoryDto> priceHistory;
+    private int historyPage;
+    private int historySize;
+    private long historyTotalItems;
+    private int historyTotalPages;
 }

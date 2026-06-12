@@ -1,5 +1,6 @@
 package com.jonbrix.inventory.catalog.controller;
 
+import com.jonbrix.inventory.catalog.dto.ProductBulkImportResponse;
 import com.jonbrix.inventory.catalog.dto.ProductDetailsResponse;
 import com.jonbrix.inventory.catalog.dto.ProductPageResponse;
 import com.jonbrix.inventory.catalog.dto.ProductRequest;
@@ -8,10 +9,16 @@ import com.jonbrix.inventory.catalog.service.ProductService;
 import com.jonbrix.inventory.shared.dto.ApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping("/api/products")
@@ -35,9 +42,13 @@ public class ProductController {
 
     @GetMapping("/{productId}")
     public ResponseEntity<ApiResponse<ProductDetailsResponse>> getProductDetails(
-            @PathVariable Long productId
+            @PathVariable Long productId,
+            @RequestParam(defaultValue = "1") int historyPage,
+            @RequestParam(defaultValue = "10") int historySize
     ) {
-        return ResponseEntity.ok(ApiResponse.ok(productService.getProductDetails(productId)));
+        return ResponseEntity.ok(
+                ApiResponse.ok(productService.getProductDetails(productId, historyPage, historySize))
+        );
     }
 
     @PostMapping
@@ -80,5 +91,32 @@ public class ProductController {
         String actor = authentication != null ? authentication.getName() : null;
         productService.moveToTrash(productId, actor);
         return ResponseEntity.ok(ApiResponse.okMessage("Product moved to trash"));
+    }
+
+    @GetMapping("/import/template")
+    public ResponseEntity<byte[]> downloadImportTemplate() {
+        byte[] csvBytes = productService.generateCsvTemplate();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(new MediaType("text", "csv", StandardCharsets.UTF_8));
+        headers.setContentDisposition(
+                ContentDisposition.attachment()
+                        .filename("jonbrix-products-template.csv")
+                        .build()
+        );
+        return new ResponseEntity<>(csvBytes, headers, HttpStatus.OK);
+    }
+
+    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<ProductBulkImportResponse>> importProductsCsv(
+            @RequestParam("file") MultipartFile file,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        ProductBulkImportResponse result = productService.importProductsCsv(file, actor);
+        String msg = result.getFailedCount() == 0
+                ? "Imported " + result.getImportedCount() + " product(s) successfully"
+                : "Imported " + result.getImportedCount() + " product(s) with "
+                        + result.getFailedCount() + " skipped row(s)";
+        return ResponseEntity.ok(ApiResponse.ok(msg, result));
     }
 }
