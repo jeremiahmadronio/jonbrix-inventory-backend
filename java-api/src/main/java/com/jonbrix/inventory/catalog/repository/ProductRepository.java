@@ -3,17 +3,37 @@ package com.jonbrix.inventory.catalog.repository;
 import com.jonbrix.inventory.catalog.model.Category;
 import com.jonbrix.inventory.catalog.model.Product;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
-public interface ProductRepository extends JpaRepository<Product, Long> {
+public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
 
     long countByCategoryCategoryId(Long categoryId);
+
+    boolean existsBySkuIgnoreCaseAndDeletedAtIsNullAndPurgedAtIsNull(String sku);
+
+    boolean existsBySkuIgnoreCaseAndProductIdNotAndDeletedAtIsNullAndPurgedAtIsNull(
+            String sku,
+            Long productId
+    );
+
+    @Query("""
+            SELECT p FROM Product p
+            JOIN FETCH p.category
+            LEFT JOIN FETCH p.specificCategory
+            LEFT JOIN FETCH p.supplier
+            WHERE p.productId = :productId
+              AND p.deletedAt IS NULL
+              AND p.purgedAt IS NULL
+            """)
+    Optional<Product> findActiveByIdWithRelations(@Param("productId") Long productId);
 
     @Query("""
             SELECT p.category.categoryId, COUNT(p)
