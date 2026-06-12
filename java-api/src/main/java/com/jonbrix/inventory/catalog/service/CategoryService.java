@@ -4,9 +4,12 @@ import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.dto.CategoryRequest;
 import com.jonbrix.inventory.catalog.dto.CategoryResponse;
+import com.jonbrix.inventory.catalog.dto.SpecificCategoryDto;
 import com.jonbrix.inventory.catalog.model.Category;
+import com.jonbrix.inventory.catalog.model.SpecificCategory;
 import com.jonbrix.inventory.catalog.repository.CategoryRepository;
 import com.jonbrix.inventory.catalog.repository.ProductRepository;
+import com.jonbrix.inventory.catalog.repository.SpecificCategoryRepository;
 import com.jonbrix.inventory.shared.audit.model.AuditLog;
 import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
@@ -16,15 +19,21 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class CategoryService {
 
     private final CategoryRepository categoryRepository;
+    private final SpecificCategoryRepository specificCategoryRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final AuditLogRepository auditLogRepository;
@@ -34,11 +43,20 @@ public class CategoryService {
         Map<Long, Long> activeCounts = toCountMap(productRepository.countActiveProductsByCategory());
         Map<Long, Long> totalCounts = toCountMap(productRepository.countAllProductsByCategory());
 
+        Map<Long, List<SpecificCategoryDto>> specificByCategory = new HashMap<>();
+        for (SpecificCategory sc : specificCategoryRepository.findAllByOrderByNameAsc()) {
+            Long catId = sc.getCategory().getCategoryId();
+            specificByCategory
+                    .computeIfAbsent(catId, k -> new ArrayList<>())
+                    .add(toSpecificDto(sc));
+        }
+
         return categoryRepository.findAllByOrderByCategoryNameAsc().stream()
                 .map(c -> toResponse(
                         c,
                         activeCounts.getOrDefault(c.getCategoryId(), 0L),
-                        totalCounts.getOrDefault(c.getCategoryId(), 0L)
+                        totalCounts.getOrDefault(c.getCategoryId(), 0L),
+                        specificByCategory.getOrDefault(c.getCategoryId(), List.of())
                 ))
                 .toList();
     }
@@ -57,9 +75,11 @@ public class CategoryService {
                 .build();
 
         Category saved = categoryRepository.save(category);
+        List<SpecificCategoryDto> savedChildren = syncSpecificCategories(saved, request.getSpecificCategories());
+
         recordAudit(actorUsername, "CREATE_CATEGORY", saved.getCategoryId(),
                 "Created category: " + saved.getCategoryName());
-        return toResponse(saved, 0L, 0L);
+        return toResponse(saved, 0L, 0L, savedChildren);
     }
 
     @Transactional
@@ -77,13 +97,15 @@ public class CategoryService {
         category.setParentCategory(parent);
 
         Category updated = categoryRepository.save(category);
+        List<SpecificCategoryDto> syncedChildren = syncSpecificCategories(updated, request.getSpecificCategories());
+
         long activeCount = toCountMap(productRepository.countActiveProductsByCategory())
                 .getOrDefault(categoryId, 0L);
         long totalCount = productRepository.countByCategoryCategoryId(categoryId);
 
         recordAudit(actorUsername, "UPDATE_CATEGORY", categoryId,
                 "Updated category: " + updated.getCategoryName());
-        return toResponse(updated, activeCount, totalCount);
+        return toResponse(updated, activeCount, totalCount, syncedChildren);
     }
 
     @Transactional
@@ -118,6 +140,75 @@ public class CategoryService {
                 "Deleted category: " + category.getCategoryName());
     }
 
+    private List<SpecificCategoryDto> syncSpecificCategories(
+            Category category,
+            List<SpecificCategoryDto> requested
+    ) {
+        List<SpecificCategory> existingList =
+                specificCategoryRepository.findByCategoryCategoryIdOrderByNameAsc(category.getCategoryId());
+        Map<Long, SpecificCategory> existingById = new LinkedHashMap<>();
+        for (SpecificCategory sc : existingList) {
+            existingById.put(sc.getSpecificCategoryId(), sc);
+        }
+
+        List<SpecificCategoryDto> normalized = new ArrayList<>();
+        Set<String> seenNames = new HashSet<>();
+        if (requested != null) {
+            for (SpecificCategoryDto item : requested) {
+                if (item == null || item.getName() == null) continue;
+                String trimmed = item.getName().trim();
+                if (trimmed.isEmpty()) continue;
+                if (!seenNames.add(trimmed.toLowerCase())) {
+                    throw new BadRequestException("Duplicate specific category '" + trimmed + "' in this category.");
+                }
+                normalized.add(SpecificCategoryDto.builder()
+                        .specificCategoryId(item.getSpecificCategoryId())
+                        .name(trimmed)
+                        .build());
+            }
+        }
+
+        Set<Long> retainedIds = new HashSet<>();
+        for (SpecificCategoryDto dto : normalized) {
+            if (dto.getSpecificCategoryId() != null && existingById.containsKey(dto.getSpecificCategoryId())) {
+                retainedIds.add(dto.getSpecificCategoryId());
+            }
+        }
+
+        List<SpecificCategory> toRemove = existingList.stream()
+                .filter(sc -> !retainedIds.contains(sc.getSpecificCategoryId()))
+                .toList();
+        if (!toRemove.isEmpty()) {
+            List<Long> removedIds = toRemove.stream()
+                    .map(SpecificCategory::getSpecificCategoryId)
+                    .toList();
+            productRepository.clearSpecificCategories(removedIds);
+            specificCategoryRepository.deleteAll(toRemove);
+            specificCategoryRepository.flush();
+        }
+
+        List<SpecificCategory> savedResult = new ArrayList<>();
+        for (SpecificCategoryDto dto : normalized) {
+            Long id = dto.getSpecificCategoryId();
+            if (id != null && existingById.containsKey(id)) {
+                SpecificCategory existing = existingById.get(id);
+                existing.setName(dto.getName());
+                savedResult.add(specificCategoryRepository.save(existing));
+            } else {
+                SpecificCategory created = SpecificCategory.builder()
+                        .category(category)
+                        .name(dto.getName())
+                        .build();
+                savedResult.add(specificCategoryRepository.save(created));
+            }
+        }
+
+        return savedResult.stream()
+                .sorted(Comparator.comparing(SpecificCategory::getName, String.CASE_INSENSITIVE_ORDER))
+                .map(this::toSpecificDto)
+                .toList();
+    }
+
     private Category resolveParent(Long parentCategoryId, Long selfId) {
         if (parentCategoryId == null) {
             return null;
@@ -139,13 +230,26 @@ public class CategoryService {
         return map;
     }
 
-    private CategoryResponse toResponse(Category c, long activeCount, long totalCount) {
+    private SpecificCategoryDto toSpecificDto(SpecificCategory sc) {
+        return SpecificCategoryDto.builder()
+                .specificCategoryId(sc.getSpecificCategoryId())
+                .name(sc.getName())
+                .build();
+    }
+
+    private CategoryResponse toResponse(
+            Category c,
+            long activeCount,
+            long totalCount,
+            List<SpecificCategoryDto> specificCategories
+    ) {
         return CategoryResponse.builder()
                 .categoryId(c.getCategoryId())
                 .categoryName(c.getCategoryName())
                 .parentCategoryId(c.getParentCategory() != null ? c.getParentCategory().getCategoryId() : null)
                 .productCount(activeCount)
                 .totalProductCount(totalCount)
+                .specificCategories(specificCategories)
                 .build();
     }
 

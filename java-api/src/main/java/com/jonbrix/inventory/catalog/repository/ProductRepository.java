@@ -30,10 +30,47 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             """)
     List<Object[]> countAllProductsByCategory();
 
+    @Query("""
+            SELECT p.supplier.supplierId, COUNT(p)
+            FROM Product p
+            WHERE p.supplier IS NOT NULL
+              AND p.deletedAt IS NULL
+              AND p.purgedAt IS NULL
+              AND p.status <> 'Archived'
+            GROUP BY p.supplier.supplierId
+            """)
+    List<Object[]> countActiveProductsBySupplier();
+
+    @Query("""
+            SELECT p
+            FROM Product p
+            JOIN FETCH p.category
+            LEFT JOIN FETCH p.specificCategory
+            WHERE p.supplier.supplierId = :supplierId
+              AND p.deletedAt IS NULL
+              AND p.purgedAt IS NULL
+              AND p.status <> 'Archived'
+            ORDER BY LOWER(p.productName) ASC
+            """)
+    List<Product> findActiveBySupplierId(@Param("supplierId") Long supplierId);
+
     @Modifying
-    @Query("UPDATE Product p SET p.category = :targetCategory WHERE p.category.categoryId = :sourceCategoryId")
+    @Query("""
+            UPDATE Product p
+            SET p.category = :targetCategory,
+                p.specificCategory = null
+            WHERE p.category.categoryId = :sourceCategoryId
+            """)
     int reassignCategory(
             @Param("sourceCategoryId") Long sourceCategoryId,
             @Param("targetCategory") Category targetCategory
     );
+
+    @Modifying
+    @Query("""
+            UPDATE Product p
+            SET p.specificCategory = null
+            WHERE p.specificCategory.specificCategoryId IN :specificCategoryIds
+            """)
+    void clearSpecificCategories(@Param("specificCategoryIds") List<Long> specificCategoryIds);
 }
