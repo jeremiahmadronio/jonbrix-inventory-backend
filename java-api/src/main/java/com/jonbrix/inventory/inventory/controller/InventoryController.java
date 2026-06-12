@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.inventory.controller;
 
 import com.jonbrix.inventory.inventory.dto.InventoryAdjustRequest;
+import com.jonbrix.inventory.inventory.dto.InventoryBulkAdjustRequest;
 import com.jonbrix.inventory.inventory.dto.InventoryDetailsResponse;
 import com.jonbrix.inventory.inventory.dto.InventoryItemResponse;
 import com.jonbrix.inventory.inventory.dto.InventoryPageResponse;
@@ -52,5 +53,37 @@ public class InventoryController {
         String actor = authentication != null ? authentication.getName() : null;
         InventoryItemResponse updated = inventoryService.adjustInventory(inventoryId, request, actor);
         return ResponseEntity.ok(ApiResponse.ok("Inventory updated successfully", updated));
+    }
+
+    @PutMapping("/{inventoryId}/archive")
+    public ResponseEntity<ApiResponse<Void>> archiveInventory(
+            @PathVariable Long inventoryId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        inventoryService.archiveInventory(inventoryId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Inventory item archived successfully"));
+    }
+
+    @PutMapping("/{inventoryId}/trash")
+    public ResponseEntity<ApiResponse<Void>> moveToTrash(
+            @PathVariable Long inventoryId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        inventoryService.moveToTrash(inventoryId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Inventory item moved to trash"));
+    }
+
+    @PostMapping("/bulk-adjust")
+    public ResponseEntity<ApiResponse<Integer>> bulkAdjustInventory(
+            @Valid @RequestBody InventoryBulkAdjustRequest request,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        int count = inventoryService.bulkAdjustInventory(request, actor);
+        return ResponseEntity.ok(
+                ApiResponse.ok("Adjusted " + count + " inventory item(s) successfully", count)
+        );
     }
 }

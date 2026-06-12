@@ -115,8 +115,8 @@ public class ProductController {
         ProductBulkImportResponse result = productService.importProductsCsv(file, actor);
         String msg = result.getFailedCount() == 0
                 ? "Imported " + result.getImportedCount() + " product(s) successfully"
-                : "Imported " + result.getImportedCount() + " product(s) with "
-                        + result.getFailedCount() + " skipped row(s)";
+                : "Validation failed with " + result.getFailedCount()
+                        + " error(s). No products were saved.";
         return ResponseEntity.ok(ApiResponse.ok(msg, result));
     }
 }

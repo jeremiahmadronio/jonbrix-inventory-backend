@@ -4,6 +4,7 @@ import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.model.Product;
 import com.jonbrix.inventory.inventory.dto.InventoryAdjustRequest;
+import com.jonbrix.inventory.inventory.dto.InventoryBulkAdjustRequest;
 import com.jonbrix.inventory.inventory.dto.InventoryDetailsResponse;
 import com.jonbrix.inventory.inventory.dto.InventoryItemResponse;
 import com.jonbrix.inventory.inventory.dto.InventoryPageResponse;
@@ -26,6 +27,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -294,6 +296,115 @@ public class InventoryService {
                 .build());
 
         return toItemResponse(saved);
+    }
+
+    @Transactional
+    public void archiveInventory(Long inventoryId, String actorUsername) {
+        Inventory inv = inventoryRepository.findActiveByIdWithRelations(inventoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Inventory item not found."));
+
+        Product product = inv.getProduct();
+        inv.setStatus("Archived");
+        product.setStatus("Archived");
+        inventoryRepository.save(inv);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_INVENTORY")
+                .entityType("inventory")
+                .entityId(inventoryId)
+                .details("Archived inventory item: " + product.getProductName() + " (" + product.getSku() + ")")
+                .build());
+    }
+
+    @Transactional
+    public void moveToTrash(Long inventoryId, String actorUsername) {
+        Inventory inv = inventoryRepository.findActiveByIdWithRelations(inventoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Inventory item not found."));
+
+        OffsetDateTime now = OffsetDateTime.now();
+        Product product = inv.getProduct();
+        inv.setStatus("Deleted");
+        inv.setDeletedAt(now);
+        product.setStatus("Deleted");
+        product.setDeletedAt(now);
+        inventoryRepository.save(inv);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("TRASH_INVENTORY")
+                .entityType("inventory")
+                .entityId(inventoryId)
+                .details("Moved inventory item to trash: " + product.getProductName() + " (" + product.getSku() + ")")
+                .build());
+    }
+
+    @Transactional
+    public int bulkAdjustInventory(InventoryBulkAdjustRequest request, String actorUsername) {
+        User actor = resolveActor(actorUsername);
+        int totalRestocked = 0;
+        int totalDeducted = 0;
+
+        for (InventoryBulkAdjustRequest.Item entry : request.getItems()) {
+            Inventory inv = inventoryRepository.findActiveByIdWithRelations(entry.getInventoryId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Inventory item #" + entry.getInventoryId() + " not found."
+                    ));
+
+            String type = entry.getAdjustmentType().trim().toUpperCase();
+            int qty = entry.getQuantity();
+            String reason = entry.getReason().trim();
+            int qtyBefore = inv.getQuantity();
+            int actualBefore = inv.getActual();
+            int qtyAfter;
+            String eventType;
+
+            if ("RESTOCK".equals(type)) {
+                qtyAfter = qtyBefore + qty;
+                inv.setExpected(inv.getExpected() + qty);
+                totalRestocked += qty;
+                eventType = "RESTOCK";
+            } else if ("DEDUCT".equals(type)) {
+                if (qty > qtyBefore) {
+                    throw new BadRequestException(
+                            "Cannot deduct " + qty + " from '" + inv.getProduct().getProductName()
+                                    + "' (current stock: " + qtyBefore + ")."
+                    );
+                }
+                qtyAfter = qtyBefore - qty;
+                totalDeducted += qty;
+                eventType = "DEDUCT";
+            } else {
+                throw new BadRequestException("Invalid bulk adjustment type: " + type);
+            }
+
+            inv.setQuantity(qtyAfter);
+            inv.setActual(qtyAfter);
+            Inventory saved = inventoryRepository.save(inv);
+
+            stockEventRepository.save(InventoryStockEvent.builder()
+                    .inventory(saved)
+                    .eventType(eventType)
+                    .quantityBefore(qtyBefore)
+                    .quantityAfter(qtyAfter)
+                    .actualBefore(actualBefore)
+                    .actualAfter(qtyAfter)
+                    .referenceType("BULK_ADJUSTMENT")
+                    .reason(reason)
+                    .createdBy(actor)
+                    .build());
+        }
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(actor)
+                .action("BULK_ADJUST_INVENTORY")
+                .entityType("inventory")
+                .entityId(null)
+                .details("Bulk adjusted " + request.getItems().size()
+                        + " item(s): +" + totalRestocked + " restocked, -" + totalDeducted + " deducted")
+                .build());
+
+        return request.getItems().size();
     }
 
     private InventoryItemResponse toItemResponse(Inventory inv) {

@@ -17,6 +17,7 @@ public class ProductBulkImportResponse {
     @Builder
     public static class RowError {
         private int rowNumber;
+        private String column;
         private String productName;
         private String reason;
     }
