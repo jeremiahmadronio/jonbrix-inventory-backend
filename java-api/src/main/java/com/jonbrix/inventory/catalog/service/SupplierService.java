@@ -3,6 +3,7 @@ package com.jonbrix.inventory.catalog.service;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.dto.SupplierDetailsResponse;
+import com.jonbrix.inventory.catalog.dto.SupplierPageResponse;
 import com.jonbrix.inventory.catalog.dto.SupplierProductSummary;
 import com.jonbrix.inventory.catalog.dto.SupplierRequest;
 import com.jonbrix.inventory.catalog.dto.SupplierResponse;
@@ -16,6 +17,8 @@ import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,17 +41,115 @@ public class SupplierService {
     private final AuditLogRepository auditLogRepository;
 
     @Transactional(readOnly = true)
-    public List<SupplierResponse> listSuppliers() {
+    public SupplierPageResponse listSuppliers(int page, int size, String status, String search) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        String statusFilter = normalizeStatusFilter(status);
+        String query = search == null ? "" : search.trim().toLowerCase();
+
+        Map<Long, Long> productCounts = loadProductCounts();
+
+        long totalSuppliers = supplierRepository.countAllNonArchived();
+        long activeSuppliers = supplierRepository.countByStatusNonDeleted("Active");
+        long inactiveSuppliers = supplierRepository.countByStatusNonDeleted("Inactive");
+        long totalLinkedProducts = productCounts.values().stream()
+                .mapToLong(Long::longValue)
+                .sum();
+
+        SupplierPageResponse.Summary summary = SupplierPageResponse.Summary.builder()
+                .totalSuppliers(totalSuppliers)
+                .activeSuppliers(activeSuppliers)
+                .inactiveSuppliers(inactiveSuppliers)
+                .totalLinkedProducts(totalLinkedProducts)
+                .build();
+
+        if (query.isEmpty()) {
+            PageRequest pageable = PageRequest.of(safePage - 1, safeSize);
+            Page<Supplier> result = statusFilter == null
+                    ? supplierRepository.findPageNonArchived(pageable)
+                    : supplierRepository.findPageByStatus(statusFilter, pageable);
+            int totalPages = Math.max(1, result.getTotalPages());
+            List<SupplierResponse> items = result.getContent().stream()
+                    .map(s -> toResponse(s, productCounts.getOrDefault(s.getSupplierId(), 0L)))
+                    .toList();
+
+            return SupplierPageResponse.builder()
+                    .items(items)
+                    .page(safePage)
+                    .size(safeSize)
+                    .totalItems(result.getTotalElements())
+                    .totalPages(totalPages)
+                    .summary(summary)
+                    .build();
+        }
+
+        // Address, email, and contact number are AES-encrypted at rest,
+        // so search matches across decrypted fields before slicing the page.
+        List<Supplier> source = statusFilter == null
+                ? supplierRepository.findAllActive()
+                : supplierRepository.findListByStatus(statusFilter);
+        List<Supplier> matched = source.stream()
+                .filter(s -> matchesQuery(s, query))
+                .toList();
+
+        long totalItems = matched.size();
+        int totalPages = Math.max(1, (int) Math.ceil((double) totalItems / safeSize));
+        int clampedPage = Math.min(safePage, totalPages);
+        int fromIndex = (clampedPage - 1) * safeSize;
+        int toIndex = Math.min(fromIndex + safeSize, matched.size());
+
+        List<SupplierResponse> items = fromIndex >= matched.size()
+                ? List.of()
+                : matched.subList(fromIndex, toIndex).stream()
+                        .map(s -> toResponse(s, productCounts.getOrDefault(s.getSupplierId(), 0L)))
+                        .toList();
+
+        return SupplierPageResponse.builder()
+                .items(items)
+                .page(clampedPage)
+                .size(safeSize)
+                .totalItems(totalItems)
+                .totalPages(totalPages)
+                .summary(summary)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public List<SupplierResponse> listActiveOptions() {
+        return supplierRepository.findAllActiveOnly().stream()
+                .map(s -> toResponse(s, 0L))
+                .toList();
+    }
+
+    private Map<Long, Long> loadProductCounts() {
         Map<Long, Long> productCounts = new HashMap<>();
         for (Object[] row : productRepository.countActiveProductsBySupplier()) {
             if (row[0] != null && row[1] != null) {
                 productCounts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
             }
         }
+        return productCounts;
+    }
 
-        return supplierRepository.findAllActive().stream()
-                .map(s -> toResponse(s, productCounts.getOrDefault(s.getSupplierId(), 0L)))
-                .toList();
+    private String normalizeStatusFilter(String raw) {
+        if (raw == null || raw.isBlank() || "ALL".equalsIgnoreCase(raw.trim())) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if ("Active".equalsIgnoreCase(trimmed)) {
+            return "Active";
+        }
+        if ("Inactive".equalsIgnoreCase(trimmed)) {
+            return "Inactive";
+        }
+        throw new BadRequestException("Invalid status filter. Use All, Active, or Inactive.");
+    }
+
+    private boolean matchesQuery(Supplier s, String query) {
+        return (s.getSupplierName() != null && s.getSupplierName().toLowerCase().contains(query))
+                || (s.getEmail() != null && s.getEmail().toLowerCase().contains(query))
+                || (s.getContactNumber() != null && s.getContactNumber().toLowerCase().contains(query))
+                || (s.getAddress() != null && s.getAddress().toLowerCase().contains(query));
     }
 
     @Transactional(readOnly = true)

@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.catalog.controller;
 
 import com.jonbrix.inventory.catalog.dto.SupplierDetailsResponse;
+import com.jonbrix.inventory.catalog.dto.SupplierPageResponse;
 import com.jonbrix.inventory.catalog.dto.SupplierRequest;
 import com.jonbrix.inventory.catalog.dto.SupplierResponse;
 import com.jonbrix.inventory.catalog.service.SupplierService;
@@ -22,8 +23,20 @@ public class SupplierController {
     private final SupplierService supplierService;
 
     @GetMapping
-    public ResponseEntity<ApiResponse<List<SupplierResponse>>> listSuppliers() {
-        return ResponseEntity.ok(ApiResponse.ok(supplierService.listSuppliers()));
+    public ResponseEntity<ApiResponse<SupplierPageResponse>> listSuppliers(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(supplierService.listSuppliers(page, size, status, search))
+        );
+    }
+
+    @GetMapping("/options")
+    public ResponseEntity<ApiResponse<List<SupplierResponse>>> listActiveOptions() {
+        return ResponseEntity.ok(ApiResponse.ok(supplierService.listActiveOptions()));
     }
 
     @GetMapping("/{supplierId}")
