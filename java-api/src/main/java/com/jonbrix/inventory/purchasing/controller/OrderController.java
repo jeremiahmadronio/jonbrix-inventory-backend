@@ -1,19 +1,22 @@
 package com.jonbrix.inventory.purchasing.controller;
 
+import com.jonbrix.inventory.purchasing.dto.CreatePurchaseOrderRequest;
 import com.jonbrix.inventory.purchasing.dto.CustomerReturnRowResponse;
 import com.jonbrix.inventory.purchasing.dto.OrdersKpiResponse;
+import com.jonbrix.inventory.purchasing.dto.PurchaseOrderDetailsResponse;
 import com.jonbrix.inventory.purchasing.dto.PurchaseOrderRowResponse;
 import com.jonbrix.inventory.purchasing.dto.SupplierReturnRowResponse;
+import com.jonbrix.inventory.purchasing.dto.VoidPurchaseOrderRequest;
 import com.jonbrix.inventory.purchasing.service.OrderManagementService;
 import com.jonbrix.inventory.shared.dto.ApiResponse;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 
@@ -77,5 +80,66 @@ public class OrderController {
                         page, size, status, fromDate, toDate, search
                 ))
         );
+    }
+
+    @GetMapping("/{orderId}")
+    public ResponseEntity<ApiResponse<PurchaseOrderDetailsResponse>> getOrderDetails(
+            @PathVariable Long orderId
+    ) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(orderManagementService.getPurchaseOrderDetails(orderId))
+        );
+    }
+
+    @PostMapping
+    public ResponseEntity<ApiResponse<PurchaseOrderDetailsResponse>> createOrder(
+            @Valid @RequestBody CreatePurchaseOrderRequest request,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        PurchaseOrderDetailsResponse created = orderManagementService.createPurchaseOrder(request, actor);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Purchase order created successfully", created));
+    }
+
+    @PutMapping("/{orderId}/receive")
+    public ResponseEntity<ApiResponse<PurchaseOrderDetailsResponse>> receiveOrder(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        PurchaseOrderDetailsResponse updated = orderManagementService.receivePurchaseOrder(orderId, actor);
+        return ResponseEntity.ok(ApiResponse.ok("Order received and inventory updated", updated));
+    }
+
+    @PutMapping("/{orderId}/void")
+    public ResponseEntity<ApiResponse<PurchaseOrderDetailsResponse>> voidOrder(
+            @PathVariable Long orderId,
+            @Valid @RequestBody VoidPurchaseOrderRequest request,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        PurchaseOrderDetailsResponse updated = orderManagementService.voidPurchaseOrder(orderId, request, actor);
+        return ResponseEntity.ok(ApiResponse.ok("Purchase order voided", updated));
+    }
+
+    @PutMapping("/{orderId}/archive")
+    public ResponseEntity<ApiResponse<Void>> archiveOrder(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        orderManagementService.archivePurchaseOrder(orderId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Purchase order archived successfully"));
+    }
+
+    @PutMapping("/{orderId}/trash")
+    public ResponseEntity<ApiResponse<Void>> moveOrderToTrash(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        orderManagementService.moveOrderToTrash(orderId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Purchase order moved to trash"));
     }
 }

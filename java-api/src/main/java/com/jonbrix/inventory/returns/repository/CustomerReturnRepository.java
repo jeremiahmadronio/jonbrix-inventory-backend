@@ -4,7 +4,10 @@ import com.jonbrix.inventory.returns.model.CustomerReturn;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
 
 @Repository
 public interface CustomerReturnRepository
@@ -17,4 +20,20 @@ public interface CustomerReturnRepository
               AND r.status <> 'Archived'
             """)
     long countNonArchived();
+
+    @Query("""
+            SELECT DISTINCT r FROM CustomerReturn r
+            JOIN FETCH r.sale
+            LEFT JOIN FETCH r.items i
+            LEFT JOIN FETCH i.product
+            WHERE r.returnId = :returnId
+              AND r.deletedAt IS NULL
+              AND r.purgedAt IS NULL
+            """)
+    Optional<CustomerReturn> findActiveByIdWithRelations(@Param("returnId") Long returnId);
+
+    @Query("SELECT COALESCE(MAX(r.returnId), 0) FROM CustomerReturn r")
+    long findMaxReturnId();
+
+    boolean existsByRmaNumber(String rmaNumber);
 }
