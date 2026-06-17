@@ -76,6 +76,18 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
             """)
     List<Product> findActiveBySupplierId(@Param("supplierId") Long supplierId);
 
+    @Query("""
+            SELECT p
+            FROM Product p
+            JOIN FETCH p.category
+            LEFT JOIN FETCH p.supplier
+            WHERE p.deletedAt IS NULL
+              AND p.purgedAt IS NULL
+              AND p.status = 'Active'
+            ORDER BY LOWER(p.productName) ASC
+            """)
+    List<Product> findAllActiveForPos();
+
     @Modifying
     @Query("""
             UPDATE Product p

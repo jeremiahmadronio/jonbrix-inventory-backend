@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 
 @Repository
 public interface CashDrawerShiftRepository
@@ -17,4 +18,6 @@ public interface CashDrawerShiftRepository
 
     @Query("SELECT COALESCE(SUM(s.cashSales), 0) FROM CashDrawerShift s")
     BigDecimal sumTotalCashSales();
+
+    Optional<CashDrawerShift> findFirstByUserUserIdAndStatusOrderByOpenedAtDesc(Long userId, String status);
 }
