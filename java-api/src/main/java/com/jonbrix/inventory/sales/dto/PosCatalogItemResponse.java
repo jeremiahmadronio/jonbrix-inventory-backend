@@ -1,5 +1,6 @@
 package com.jonbrix.inventory.sales.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -23,5 +24,7 @@ public class PosCatalogItemResponse {
     private String unitOfMeasurement;
     private int stockQuantity;
     private BigDecimal posPrice;
+
+    @JsonProperty("isService")
     private boolean isService;
 }

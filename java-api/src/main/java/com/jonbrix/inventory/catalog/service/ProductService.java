@@ -94,6 +94,7 @@ public class ProductService {
             predicates.add(cb.isNull(root.get("deletedAt")));
             predicates.add(cb.isNull(root.get("purgedAt")));
             predicates.add(cb.notEqual(root.get("status"), "Archived"));
+            predicates.add(cb.isFalse(root.get("isService")));
 
             if (categoryId != null) {
                 predicates.add(cb.equal(root.get("category").get("categoryId"), categoryId));

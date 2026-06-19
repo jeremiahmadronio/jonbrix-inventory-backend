@@ -52,6 +52,7 @@ public class CategoryService {
         }
 
         return categoryRepository.findAllByOrderByCategoryNameAsc().stream()
+                .filter(c -> !"Services".equalsIgnoreCase(c.getCategoryName()))
                 .map(c -> toResponse(
                         c,
                         activeCounts.getOrDefault(c.getCategoryId(), 0L),

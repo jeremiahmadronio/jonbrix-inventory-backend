@@ -194,17 +194,17 @@ public class PosService {
         String paymentMethod = normalizePaymentMethod(request.getPaymentMethod());
         PosTerminal terminal = terminalRepository.findFirstByStatusOrderByTerminalIdAsc("Active").orElse(null);
 
-        // Optional customer record if non-walk-in name provided
-        Customer customer = null;
+        // Required contact number + optional customer name
         String rawCustomerName = request.getCustomerName() == null ? "" : request.getCustomerName().trim();
         String rawContact = request.getContactNumber() == null ? "" : request.getContactNumber().trim();
-        if (!rawCustomerName.isEmpty() && !"walk-in customer".equalsIgnoreCase(rawCustomerName)
-                && !"walk in customer".equalsIgnoreCase(rawCustomerName)) {
-            customer = customerRepository.save(Customer.builder()
-                    .fullName(rawCustomerName)
-                    .contactNumber(rawContact.isEmpty() ? null : rawContact)
-                    .build());
+        if (!rawContact.matches("^09\\d{9}$")) {
+            throw new BadRequestException("Please enter a valid 11-digit contact number (09XXXXXXXXX).");
         }
+        String resolvedCustomerName = rawCustomerName.isEmpty() ? "Walk-in Customer" : rawCustomerName;
+        Customer customer = customerRepository.save(Customer.builder()
+                .fullName(resolvedCustomerName)
+                .contactNumber(rawContact)
+                .build());
 
         Sale sale = Sale.builder()
                 .invoiceDate(LocalDate.now())

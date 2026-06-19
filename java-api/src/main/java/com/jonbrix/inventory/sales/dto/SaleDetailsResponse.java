@@ -1,5 +1,6 @@
 package com.jonbrix.inventory.sales.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -42,6 +43,7 @@ public class SaleDetailsResponse {
         private Long productId;
         private String sku;
         private String productName;
+        @JsonProperty("isService")
         private boolean isService;
         private String mechanicName;
         private int quantity;
