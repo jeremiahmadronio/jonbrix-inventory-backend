@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.inventory.repository;
 
 import com.jonbrix.inventory.inventory.model.Inventory;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
@@ -83,4 +84,19 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long>, Jpa
               AND i.quantity <= 0
             """)
     long countOutOfStockItems();
+
+    @Query("""
+            SELECT i FROM Inventory i
+            JOIN FETCH i.product p
+            JOIN FETCH p.category
+            WHERE i.deletedAt IS NULL
+              AND i.purgedAt IS NULL
+              AND p.deletedAt IS NULL
+              AND p.purgedAt IS NULL
+              AND p.status <> 'Archived'
+              AND p.isService = false
+              AND i.quantity <= i.reorderLevel
+            ORDER BY i.quantity ASC, i.updatedAt DESC
+            """)
+    List<Inventory> findLowOrOutOfStockItems(Pageable pageable);
 }
