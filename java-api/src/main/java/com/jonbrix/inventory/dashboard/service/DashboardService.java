@@ -1,5 +1,6 @@
 package com.jonbrix.inventory.dashboard.service;
 
+import com.jonbrix.inventory.catalog.model.Product;
 import com.jonbrix.inventory.dashboard.dto.DashboardOverviewResponse;
 import com.jonbrix.inventory.inventory.model.Inventory;
 import com.jonbrix.inventory.inventory.repository.InventoryRepository;
@@ -20,6 +21,8 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -102,6 +105,9 @@ public class DashboardService {
                 .map(this::toRecentActivity)
                 .toList();
 
+        List<DashboardOverviewResponse.TopSellingProductItem> topSellingProducts =
+                buildTopSellingProducts(sales);
+
         String dateRangeLabel = startDate.format(SHORT_DATE_FMT) + " – " + today.format(RANGE_FMT);
 
         return DashboardOverviewResponse.builder()
@@ -117,7 +123,71 @@ public class DashboardService {
                 .last15DaysSales(chartPoints)
                 .stockAlerts(stockAlerts)
                 .recentActivities(recentActivities)
+                .topSellingProducts(topSellingProducts)
                 .build();
+    }
+
+    private List<DashboardOverviewResponse.TopSellingProductItem> buildTopSellingProducts(List<Sale> sales) {
+        Map<Long, Product> productsById = new HashMap<>();
+        Map<Long, BigDecimal> revenueByProduct = new HashMap<>();
+        Map<Long, Long> unitsByProduct = new HashMap<>();
+
+        for (Sale sale : sales) {
+            if ("Refunded".equalsIgnoreCase(sale.getStatus())) {
+                continue;
+            }
+            for (SoldItem item : sale.getItems()) {
+                Product product = item.getProduct();
+                if (product == null || Boolean.TRUE.equals(product.getIsService())) {
+                    continue;
+                }
+                Long pid = product.getProductId();
+                int qty = item.getQuantity() == null ? 0 : item.getQuantity();
+                BigDecimal lineRev = item.getUnitPrice().multiply(BigDecimal.valueOf(qty));
+
+                productsById.putIfAbsent(pid, product);
+                revenueByProduct.merge(pid, lineRev, BigDecimal::add);
+                unitsByProduct.merge(pid, (long) qty, Long::sum);
+            }
+        }
+
+        if (productsById.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> topIds = productsById.keySet().stream()
+                .sorted(Comparator
+                        .comparing((Long id) -> revenueByProduct.getOrDefault(id, BigDecimal.ZERO)).reversed()
+                        .thenComparing(Comparator.comparing((Long id) -> unitsByProduct.getOrDefault(id, 0L)).reversed()))
+                .limit(5)
+                .toList();
+
+        Map<Long, Inventory> inventoryByProduct = new HashMap<>();
+        for (Inventory inv : inventoryRepository.findByProductProductIdIn(topIds)) {
+            if (inv.getDeletedAt() == null && inv.getPurgedAt() == null) {
+                inventoryByProduct.put(inv.getProduct().getProductId(), inv);
+            }
+        }
+
+        List<DashboardOverviewResponse.TopSellingProductItem> result = new ArrayList<>();
+        for (Long pid : topIds) {
+            Product product = productsById.get(pid);
+            Inventory inv = inventoryByProduct.get(pid);
+            int stock = inv != null && inv.getQuantity() != null ? inv.getQuantity() : 0;
+            int reorder = inv != null && inv.getReorderLevel() != null ? inv.getReorderLevel() : 10;
+            String status = stock <= 0 ? "Out of Stock" : (stock <= reorder ? "Low Stock" : "Normal");
+
+            result.add(DashboardOverviewResponse.TopSellingProductItem.builder()
+                    .productId(pid)
+                    .productName(product.getProductName())
+                    .sku(product.getSku())
+                    .revenue(revenueByProduct.getOrDefault(pid, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP))
+                    .unitsSold(unitsByProduct.getOrDefault(pid, 0L))
+                    .currentStock(stock)
+                    .status(status)
+                    .build());
+        }
+        return result;
     }
 
     private BigDecimal computeSaleTotal(Sale sale) {

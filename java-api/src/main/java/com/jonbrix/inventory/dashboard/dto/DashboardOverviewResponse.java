@@ -28,6 +28,7 @@ public class DashboardOverviewResponse {
     private List<DailySalesPoint> last15DaysSales;
     private List<StockAlertItem> stockAlerts;
     private List<RecentActivityItem> recentActivities;
+    private List<TopSellingProductItem> topSellingProducts;
 
     @Data
     @Builder
@@ -64,5 +65,19 @@ public class DashboardOverviewResponse {
         private String details;
         private String actorName;
         private OffsetDateTime createdAt;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class TopSellingProductItem {
+        private Long productId;
+        private String productName;
+        private String sku;
+        private BigDecimal revenue;
+        private long unitsSold;
+        private int currentStock;
+        private String status;
     }
 }
