@@ -36,6 +36,8 @@ public class CreateCustomerReturnRequest {
     @DecimalMin(value = "0.00", message = "Refund amount must be 0 or greater")
     private BigDecimal refundAmount;
 
+    private Boolean autoApprove;
+
     @NotEmpty(message = "Add at least one item to return")
     @Size(max = 100, message = "Limited to 100 items per return")
     @Valid

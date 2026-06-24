@@ -324,9 +324,20 @@ public class ReturnManagementService {
         }
 
         CustomerReturn saved = customerReturnRepository.save(cr);
-        recordAudit(resolveActor(actorUsername), "CREATE_CUSTOMER_RETURN", "customer_return",
+        User actor = resolveActor(actorUsername);
+        recordAudit(actor, "CREATE_CUSTOMER_RETURN", "customer_return",
                 saved.getReturnId(),
                 "Created customer return " + saved.getRmaNumber());
+
+        if (Boolean.TRUE.equals(request.getAutoApprove())) {
+            applyCustomerReturnApproval(saved, actor);
+            saved.setStatus("Approved");
+            saved = customerReturnRepository.save(saved);
+            recordAudit(actor, "APPROVE_CUSTOMER_RETURN", "customer_return",
+                    saved.getReturnId(),
+                    "Processed and approved customer return " + saved.getRmaNumber()
+                            + " (" + saved.getReturnType() + ")");
+        }
 
         return toCustomerReturnDetails(saved);
     }
@@ -341,38 +352,7 @@ public class ReturnManagementService {
         }
 
         User actor = resolveActor(actorUsername);
-        for (CustomerReturnItem item : cr.getItems()) {
-            boolean sellable = !Boolean.TRUE.equals(item.getIsDefective())
-                    && !Boolean.TRUE.equals(item.getIsDamaged());
-            if (!sellable) {
-                continue;
-            }
-            Inventory inv = inventoryRepository.findByProductProductId(item.getProduct().getProductId())
-                    .orElse(null);
-            if (inv == null) {
-                continue;
-            }
-            int qtyBefore = inv.getQuantity();
-            int actualBefore = inv.getActual();
-            int qtyAfter = qtyBefore + item.getQuantity();
-            inv.setQuantity(qtyAfter);
-            inv.setExpected(inv.getExpected() + item.getQuantity());
-            inv.setActual(qtyAfter);
-            Inventory savedInv = inventoryRepository.save(inv);
-
-            stockEventRepository.save(InventoryStockEvent.builder()
-                    .inventory(savedInv)
-                    .eventType("CUSTOMER_RETURN")
-                    .quantityBefore(qtyBefore)
-                    .quantityAfter(qtyAfter)
-                    .actualBefore(actualBefore)
-                    .actualAfter(qtyAfter)
-                    .referenceType("CUSTOMER_RETURN")
-                    .referenceId(cr.getRmaNumber())
-                    .reason("Restocked from customer return " + cr.getRmaNumber())
-                    .createdBy(actor)
-                    .build());
-        }
+        applyCustomerReturnApproval(cr, actor);
 
         cr.setStatus("Approved");
         CustomerReturn saved = customerReturnRepository.save(cr);
@@ -381,6 +361,92 @@ public class ReturnManagementService {
                 "Approved customer return " + saved.getRmaNumber());
 
         return toCustomerReturnDetails(saved);
+    }
+
+    private void applyCustomerReturnApproval(CustomerReturn cr, User actor) {
+        boolean isExchange = "Exchange".equalsIgnoreCase(cr.getReturnType());
+
+        for (CustomerReturnItem item : cr.getItems()) {
+            Product product = item.getProduct();
+            if (product == null || Boolean.TRUE.equals(product.getIsService())) {
+                continue;
+            }
+            boolean sellable = !Boolean.TRUE.equals(item.getIsDefective())
+                    && !Boolean.TRUE.equals(item.getIsDamaged());
+
+            Inventory inv = inventoryRepository.findByProductProductId(product.getProductId())
+                    .orElse(null);
+            if (inv == null) {
+                continue;
+            }
+
+            if (isExchange) {
+                // Good condition exchange: +qty returned, -qty replacement -> net 0 stock change.
+                // Defective/damaged exchange: returned unit is non-sellable, deduct replacement unit from shelf.
+                if (sellable) {
+                    continue;
+                }
+                int qtyBefore = inv.getQuantity() == null ? 0 : inv.getQuantity();
+                int actualBefore = inv.getActual() == null ? qtyBefore : inv.getActual();
+                if (qtyBefore < item.getQuantity()) {
+                    throw new BadRequestException(
+                            "Insufficient stock to exchange " + product.getProductName()
+                                    + " (available: " + qtyBefore + ")."
+                    );
+                }
+                int qtyAfter = qtyBefore - item.getQuantity();
+                int actualAfter = Math.max(0, actualBefore - item.getQuantity());
+                inv.setQuantity(qtyAfter);
+                inv.setExpected(Math.max(0, (inv.getExpected() == null ? qtyBefore : inv.getExpected()) - item.getQuantity()));
+                inv.setActual(actualAfter);
+                Inventory savedInv = inventoryRepository.save(inv);
+
+                stockEventRepository.save(InventoryStockEvent.builder()
+                        .inventory(savedInv)
+                        .eventType("CUSTOMER_EXCHANGE")
+                        .quantityBefore(qtyBefore)
+                        .quantityAfter(qtyAfter)
+                        .actualBefore(actualBefore)
+                        .actualAfter(actualAfter)
+                        .referenceType("CUSTOMER_RETURN")
+                        .referenceId(cr.getRmaNumber())
+                        .reason("Replacement issued for defective/damaged exchange " + cr.getRmaNumber())
+                        .createdBy(actor)
+                        .build());
+            } else {
+                // Cash Refund: restock only Good Condition items; defective/damaged stays out of sellable stock.
+                if (!sellable) {
+                    continue;
+                }
+                int qtyBefore = inv.getQuantity() == null ? 0 : inv.getQuantity();
+                int actualBefore = inv.getActual() == null ? qtyBefore : inv.getActual();
+                int qtyAfter = qtyBefore + item.getQuantity();
+                inv.setQuantity(qtyAfter);
+                inv.setExpected((inv.getExpected() == null ? qtyBefore : inv.getExpected()) + item.getQuantity());
+                inv.setActual(qtyAfter);
+                Inventory savedInv = inventoryRepository.save(inv);
+
+                stockEventRepository.save(InventoryStockEvent.builder()
+                        .inventory(savedInv)
+                        .eventType("CUSTOMER_RETURN")
+                        .quantityBefore(qtyBefore)
+                        .quantityAfter(qtyAfter)
+                        .actualBefore(actualBefore)
+                        .actualAfter(qtyAfter)
+                        .referenceType("CUSTOMER_RETURN")
+                        .referenceId(cr.getRmaNumber())
+                        .reason("Restocked from customer return " + cr.getRmaNumber())
+                        .createdBy(actor)
+                        .build());
+            }
+        }
+
+        // Update Sale status to Refunded when a Cash Refund is approved
+        if (!isExchange && cr.getSale() != null) {
+            Sale sale = cr.getSale();
+            sale.setStatus("Refunded");
+            saleRepository.save(sale);
+        }
     }
 
     @Transactional
