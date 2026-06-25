@@ -27,4 +27,6 @@ public interface InventoryStockEventRepository extends JpaRepository<InventorySt
             @Param("inventoryId") Long inventoryId,
             Pageable pageable
     );
+
+    boolean existsByReferenceTypeAndReferenceId(String referenceType, String referenceId);
 }

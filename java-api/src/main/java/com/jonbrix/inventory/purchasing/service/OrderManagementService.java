@@ -512,6 +512,9 @@ public class OrderManagementService {
             throw new BadRequestException("Purchase order is already archived.");
         }
 
+        if (!"Deleted".equalsIgnoreCase(order.getStatus())) {
+            order.setPreviousStatus(order.getStatus());
+        }
         order.setStatus("Archived");
         purchaseOrderRepository.save(order);
         recordAudit(resolveActor(actorUsername), "ARCHIVE_PURCHASE_ORDER", orderId,
@@ -523,6 +526,10 @@ public class OrderManagementService {
         PurchaseOrder order = purchaseOrderRepository.findActiveByIdWithRelations(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Purchase order not found."));
 
+        if (!"Archived".equalsIgnoreCase(order.getStatus())
+                && !"Deleted".equalsIgnoreCase(order.getStatus())) {
+            order.setPreviousStatus(order.getStatus());
+        }
         order.setStatus("Deleted");
         order.setDeletedAt(OffsetDateTime.now());
         purchaseOrderRepository.save(order);

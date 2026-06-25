@@ -220,6 +220,10 @@ public class ReturnManagementService {
     public void archiveSupplierReturn(Long returnId, String actorUsername) {
         SupplierReturn sr = supplierReturnRepository.findActiveByIdWithRelations(returnId)
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier return not found."));
+        if (!"Archived".equalsIgnoreCase(sr.getStatus())
+                && !"Deleted".equalsIgnoreCase(sr.getStatus())) {
+            sr.setPreviousStatus(sr.getStatus());
+        }
         sr.setStatus("Archived");
         supplierReturnRepository.save(sr);
         recordAudit(resolveActor(actorUsername), "ARCHIVE_SUPPLIER_RETURN", "supplier_return",
@@ -230,6 +234,10 @@ public class ReturnManagementService {
     public void moveSupplierReturnToTrash(Long returnId, String actorUsername) {
         SupplierReturn sr = supplierReturnRepository.findActiveByIdWithRelations(returnId)
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier return not found."));
+        if (!"Archived".equalsIgnoreCase(sr.getStatus())
+                && !"Deleted".equalsIgnoreCase(sr.getStatus())) {
+            sr.setPreviousStatus(sr.getStatus());
+        }
         sr.setStatus("Deleted");
         sr.setDeletedAt(OffsetDateTime.now());
         supplierReturnRepository.save(sr);
@@ -470,6 +478,10 @@ public class ReturnManagementService {
     public void archiveCustomerReturn(Long returnId, String actorUsername) {
         CustomerReturn cr = customerReturnRepository.findActiveByIdWithRelations(returnId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer return not found."));
+        if (!"Archived".equalsIgnoreCase(cr.getStatus())
+                && !"Deleted".equalsIgnoreCase(cr.getStatus())) {
+            cr.setPreviousStatus(cr.getStatus());
+        }
         cr.setStatus("Archived");
         customerReturnRepository.save(cr);
         recordAudit(resolveActor(actorUsername), "ARCHIVE_CUSTOMER_RETURN", "customer_return",
@@ -480,6 +492,10 @@ public class ReturnManagementService {
     public void moveCustomerReturnToTrash(Long returnId, String actorUsername) {
         CustomerReturn cr = customerReturnRepository.findActiveByIdWithRelations(returnId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer return not found."));
+        if (!"Archived".equalsIgnoreCase(cr.getStatus())
+                && !"Deleted".equalsIgnoreCase(cr.getStatus())) {
+            cr.setPreviousStatus(cr.getStatus());
+        }
         cr.setStatus("Deleted");
         cr.setDeletedAt(OffsetDateTime.now());
         customerReturnRepository.save(cr);

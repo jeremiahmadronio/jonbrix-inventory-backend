@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -31,6 +32,36 @@ public interface CustomerReturnRepository
               AND r.purgedAt IS NULL
             """)
     Optional<CustomerReturn> findActiveByIdWithRelations(@Param("returnId") Long returnId);
+
+    @Query("""
+            SELECT DISTINCT r FROM CustomerReturn r
+            JOIN FETCH r.sale
+            LEFT JOIN FETCH r.items
+            WHERE r.returnId = :returnId
+              AND r.purgedAt IS NULL
+            """)
+    Optional<CustomerReturn> findByIdWithRelationsNotPurged(@Param("returnId") Long returnId);
+
+    @Query("""
+            SELECT DISTINCT r FROM CustomerReturn r
+            JOIN FETCH r.sale
+            LEFT JOIN FETCH r.items
+            WHERE r.status = 'Archived'
+              AND r.deletedAt IS NULL
+              AND r.purgedAt IS NULL
+            ORDER BY r.createdAt DESC
+            """)
+    List<CustomerReturn> findAllArchivedWithRelations();
+
+    @Query("""
+            SELECT DISTINCT r FROM CustomerReturn r
+            JOIN FETCH r.sale
+            LEFT JOIN FETCH r.items
+            WHERE (r.status = 'Deleted' OR r.deletedAt IS NOT NULL)
+              AND r.purgedAt IS NULL
+            ORDER BY r.deletedAt DESC, r.createdAt DESC
+            """)
+    List<CustomerReturn> findAllDeletedWithRelations();
 
     @Query("SELECT COALESCE(MAX(r.returnId), 0) FROM CustomerReturn r")
     long findMaxReturnId();

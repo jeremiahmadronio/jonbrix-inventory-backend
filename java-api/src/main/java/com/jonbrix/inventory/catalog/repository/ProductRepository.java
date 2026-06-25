@@ -36,6 +36,16 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
     Optional<Product> findActiveByIdWithRelations(@Param("productId") Long productId);
 
     @Query("""
+            SELECT p FROM Product p
+            JOIN FETCH p.category
+            LEFT JOIN FETCH p.specificCategory
+            LEFT JOIN FETCH p.supplier
+            WHERE p.productId = :productId
+              AND p.purgedAt IS NULL
+            """)
+    Optional<Product> findByIdWithRelationsNotPurged(@Param("productId") Long productId);
+
+    @Query("""
             SELECT p.category.categoryId, COUNT(p)
             FROM Product p
             WHERE p.deletedAt IS NULL

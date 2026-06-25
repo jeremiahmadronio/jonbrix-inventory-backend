@@ -42,6 +42,15 @@ public interface PurchaseOrderRepository
             """)
     Optional<PurchaseOrder> findActiveByIdWithRelations(@Param("orderId") Long orderId);
 
+    @Query("""
+            SELECT DISTINCT o FROM PurchaseOrder o
+            JOIN FETCH o.supplier
+            LEFT JOIN FETCH o.items
+            WHERE o.orderId = :orderId
+              AND o.purgedAt IS NULL
+            """)
+    Optional<PurchaseOrder> findByIdWithRelationsNotPurged(@Param("orderId") Long orderId);
+
     @Query("SELECT COALESCE(MAX(o.orderId), 0) FROM PurchaseOrder o")
     long findMaxOrderId();
 

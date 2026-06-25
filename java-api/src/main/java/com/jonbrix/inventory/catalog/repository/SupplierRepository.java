@@ -98,4 +98,21 @@ public interface SupplierRepository extends JpaRepository<Supplier, Long> {
             @Param("name") String name,
             @Param("supplierId") Long supplierId
     );
+
+    @Query("""
+            SELECT s FROM Supplier s
+            WHERE s.status = 'Archived'
+              AND s.deletedAt IS NULL
+              AND s.purgedAt IS NULL
+            ORDER BY s.createdAt DESC
+            """)
+    List<Supplier> findAllArchived();
+
+    @Query("""
+            SELECT s FROM Supplier s
+            WHERE s.status = 'Deleted'
+              AND s.purgedAt IS NULL
+            ORDER BY s.deletedAt DESC, s.createdAt DESC
+            """)
+    List<Supplier> findAllDeleted();
 }

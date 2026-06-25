@@ -33,6 +33,9 @@ public class SupplierReturn {
     @Builder.Default
     private String status = "Pending";
 
+    @Column(name = "previous_status", length = 30)
+    private String previousStatus;
+
     @Convert(converter = AesStringConverter.class)
     @Column(name = "reason", nullable = false, columnDefinition = "TEXT")
     @Builder.Default

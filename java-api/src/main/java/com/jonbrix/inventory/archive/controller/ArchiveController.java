@@ -1,0 +1,336 @@
+package com.jonbrix.inventory.archive.controller;
+
+import com.jonbrix.inventory.archive.dto.ArchiveRetentionResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedCustomerReturnItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedInventoryItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedMechanicItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedOrderItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedProductItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedSupplierItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedSupplierReturnItemResponse;
+import com.jonbrix.inventory.archive.dto.UpdateArchiveRetentionRequest;
+import com.jonbrix.inventory.archive.service.ArchiveService;
+import com.jonbrix.inventory.shared.dto.ApiResponse;
+import com.jonbrix.inventory.shared.dto.PagedResponse;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/archive")
+@RequiredArgsConstructor
+public class ArchiveController {
+
+    private final ArchiveService archiveService;
+
+    @GetMapping("/retention")
+    public ResponseEntity<ApiResponse<ArchiveRetentionResponse>> getRetention() {
+        return ResponseEntity.ok(ApiResponse.ok(archiveService.getRetentionSetting()));
+    }
+
+    @PutMapping("/retention")
+    public ResponseEntity<ApiResponse<ArchiveRetentionResponse>> updateRetention(
+            @Valid @RequestBody UpdateArchiveRetentionRequest request,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        ArchiveRetentionResponse updated = archiveService.updateRetentionSetting(request.getRetentionDays(), actor);
+        return ResponseEntity.ok(ApiResponse.ok("Auto-delete schedule updated", updated));
+    }
+
+    @GetMapping("/inventory")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedInventoryItemResponse>>> listArchivedInventory(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedInventory(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/inventory/{inventoryId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreInventory(
+            @PathVariable Long inventoryId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreInventory(inventoryId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Inventory item restored successfully"));
+    }
+
+    @PutMapping("/inventory/{inventoryId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveInventoryToTrash(
+            @PathVariable Long inventoryId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveInventoryToTrash(inventoryId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Inventory item moved to Deleted Folder"));
+    }
+
+    @DeleteMapping("/inventory/{inventoryId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteInventory(
+            @PathVariable Long inventoryId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteInventory(inventoryId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Inventory item permanently deleted"));
+    }
+
+    @GetMapping("/products")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedProductItemResponse>>> listArchivedProducts(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedProducts(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/products/{productId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreProduct(
+            @PathVariable Long productId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreProduct(productId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Product restored successfully"));
+    }
+
+    @PutMapping("/products/{productId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveProductToTrash(
+            @PathVariable Long productId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveProductToTrash(productId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Product moved to Deleted Folder"));
+    }
+
+    @DeleteMapping("/products/{productId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteProduct(
+            @PathVariable Long productId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteProduct(productId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Product permanently deleted"));
+    }
+
+    @GetMapping("/suppliers")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedSupplierItemResponse>>> listArchivedSuppliers(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedSuppliers(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/suppliers/{supplierId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreSupplier(
+            @PathVariable Long supplierId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreSupplier(supplierId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier restored successfully"));
+    }
+
+    @PutMapping("/suppliers/{supplierId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveSupplierToTrash(
+            @PathVariable Long supplierId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveSupplierToTrash(supplierId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier moved to Deleted Folder"));
+    }
+
+    @DeleteMapping("/suppliers/{supplierId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteSupplier(
+            @PathVariable Long supplierId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteSupplier(supplierId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier permanently deleted"));
+    }
+
+    @GetMapping("/orders")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedOrderItemResponse>>> listArchivedOrders(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedOrders(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/orders/{orderId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreOrder(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreOrder(orderId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Purchase order restored successfully"));
+    }
+
+    @PutMapping("/orders/{orderId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveOrderToTrash(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveOrderToTrash(orderId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Purchase order moved to Deleted Folder"));
+    }
+
+    @DeleteMapping("/orders/{orderId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteOrder(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteOrder(orderId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Purchase order permanently deleted"));
+    }
+
+    @GetMapping("/supplier-returns")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedSupplierReturnItemResponse>>> listArchivedSupplierReturns(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedSupplierReturns(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/supplier-returns/{returnId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreSupplierReturn(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreSupplierReturn(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier return restored successfully"));
+    }
+
+    @PutMapping("/supplier-returns/{returnId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveSupplierReturnToTrash(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveSupplierReturnToTrash(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier return moved to Deleted Folder"));
+    }
+
+    @DeleteMapping("/supplier-returns/{returnId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteSupplierReturn(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteSupplierReturn(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier return permanently deleted"));
+    }
+
+    @GetMapping("/customer-returns")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedCustomerReturnItemResponse>>> listArchivedCustomerReturns(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedCustomerReturns(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/customer-returns/{returnId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreCustomerReturn(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreCustomerReturn(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Customer return restored successfully"));
+    }
+
+    @PutMapping("/customer-returns/{returnId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveCustomerReturnToTrash(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveCustomerReturnToTrash(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Customer return moved to Deleted Folder"));
+    }
+
+    @DeleteMapping("/customer-returns/{returnId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteCustomerReturn(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteCustomerReturn(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Customer return permanently deleted"));
+    }
+
+    @GetMapping("/services")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedMechanicItemResponse>>> listArchivedMechanics(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedMechanics(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/services/{mechanicId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreMechanic(
+            @PathVariable Long mechanicId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreMechanic(mechanicId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Mechanic restored successfully"));
+    }
+
+    @PutMapping("/services/{mechanicId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveMechanicToTrash(
+            @PathVariable Long mechanicId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveMechanicToTrash(mechanicId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Mechanic moved to Deleted Folder"));
+    }
+
+    @DeleteMapping("/services/{mechanicId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteMechanic(
+            @PathVariable Long mechanicId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteMechanic(mechanicId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Mechanic permanently deleted"));
+    }
+}

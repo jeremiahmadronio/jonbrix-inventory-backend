@@ -89,6 +89,17 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long>, Jpa
             SELECT i FROM Inventory i
             JOIN FETCH i.product p
             JOIN FETCH p.category
+            LEFT JOIN FETCH p.specificCategory
+            LEFT JOIN FETCH p.supplier
+            WHERE i.inventoryId = :inventoryId
+              AND i.purgedAt IS NULL
+            """)
+    Optional<Inventory> findByIdWithRelationsNotPurged(@Param("inventoryId") Long inventoryId);
+
+    @Query("""
+            SELECT i FROM Inventory i
+            JOIN FETCH i.product p
+            JOIN FETCH p.category
             WHERE i.deletedAt IS NULL
               AND i.purgedAt IS NULL
               AND p.deletedAt IS NULL

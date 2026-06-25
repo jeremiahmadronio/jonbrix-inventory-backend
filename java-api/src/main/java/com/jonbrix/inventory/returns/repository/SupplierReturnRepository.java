@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -32,4 +33,34 @@ public interface SupplierReturnRepository
               AND r.purgedAt IS NULL
             """)
     Optional<SupplierReturn> findActiveByIdWithRelations(@Param("returnId") Long returnId);
+
+    @Query("""
+            SELECT DISTINCT r FROM SupplierReturn r
+            JOIN FETCH r.supplier
+            LEFT JOIN FETCH r.items
+            WHERE r.returnId = :returnId
+              AND r.purgedAt IS NULL
+            """)
+    Optional<SupplierReturn> findByIdWithRelationsNotPurged(@Param("returnId") Long returnId);
+
+    @Query("""
+            SELECT DISTINCT r FROM SupplierReturn r
+            JOIN FETCH r.supplier
+            LEFT JOIN FETCH r.items
+            WHERE r.status = 'Archived'
+              AND r.deletedAt IS NULL
+              AND r.purgedAt IS NULL
+            ORDER BY r.createdAt DESC
+            """)
+    List<SupplierReturn> findAllArchivedWithRelations();
+
+    @Query("""
+            SELECT DISTINCT r FROM SupplierReturn r
+            JOIN FETCH r.supplier
+            LEFT JOIN FETCH r.items
+            WHERE (r.status = 'Deleted' OR r.deletedAt IS NOT NULL)
+              AND r.purgedAt IS NULL
+            ORDER BY r.deletedAt DESC, r.createdAt DESC
+            """)
+    List<SupplierReturn> findAllDeletedWithRelations();
 }

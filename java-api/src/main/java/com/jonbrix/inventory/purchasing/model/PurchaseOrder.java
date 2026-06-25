@@ -41,6 +41,9 @@ public class PurchaseOrder {
     @Builder.Default
     private String status = "Pending";
 
+    @Column(name = "previous_status", length = 30)
+    private String previousStatus;
+
     @Column(name = "expected_delivery")
     private LocalDate expectedDelivery;
 

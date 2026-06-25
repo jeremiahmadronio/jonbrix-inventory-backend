@@ -44,6 +44,9 @@ public class CustomerReturn {
     @Builder.Default
     private String status = "Pending";
 
+    @Column(name = "previous_status", length = 30)
+    private String previousStatus;
+
     @Convert(converter = AesStringConverter.class)
     @Column(name = "reason", columnDefinition = "TEXT")
     private String reason;
