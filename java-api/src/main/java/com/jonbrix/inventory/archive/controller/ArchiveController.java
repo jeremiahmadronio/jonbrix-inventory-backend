@@ -72,6 +72,16 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Inventory item moved to Deleted Folder"));
     }
 
+    @PutMapping("/inventory/{inventoryId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveInventoryToArchive(
+            @PathVariable Long inventoryId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveInventoryToArchive(inventoryId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Inventory item moved to Archive"));
+    }
+
     @DeleteMapping("/inventory/{inventoryId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteInventory(
             @PathVariable Long inventoryId,
@@ -112,6 +122,16 @@ public class ArchiveController {
         String actor = authentication != null ? authentication.getName() : null;
         archiveService.moveProductToTrash(productId, actor);
         return ResponseEntity.ok(ApiResponse.okMessage("Product moved to Deleted Folder"));
+    }
+
+    @PutMapping("/products/{productId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveProductToArchive(
+            @PathVariable Long productId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveProductToArchive(productId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Product moved to Archive"));
     }
 
     @DeleteMapping("/products/{productId}/permanent")
@@ -156,6 +176,16 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier moved to Deleted Folder"));
     }
 
+    @PutMapping("/suppliers/{supplierId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveSupplierToArchive(
+            @PathVariable Long supplierId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveSupplierToArchive(supplierId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier moved to Archive"));
+    }
+
     @DeleteMapping("/suppliers/{supplierId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteSupplier(
             @PathVariable Long supplierId,
@@ -196,6 +226,16 @@ public class ArchiveController {
         String actor = authentication != null ? authentication.getName() : null;
         archiveService.moveOrderToTrash(orderId, actor);
         return ResponseEntity.ok(ApiResponse.okMessage("Purchase order moved to Deleted Folder"));
+    }
+
+    @PutMapping("/orders/{orderId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveOrderToArchive(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveOrderToArchive(orderId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Purchase order moved to Archive"));
     }
 
     @DeleteMapping("/orders/{orderId}/permanent")
@@ -240,6 +280,16 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier return moved to Deleted Folder"));
     }
 
+    @PutMapping("/supplier-returns/{returnId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveSupplierReturnToArchive(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveSupplierReturnToArchive(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Supplier return moved to Archive"));
+    }
+
     @DeleteMapping("/supplier-returns/{returnId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteSupplierReturn(
             @PathVariable Long returnId,
@@ -282,6 +332,16 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Customer return moved to Deleted Folder"));
     }
 
+    @PutMapping("/customer-returns/{returnId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveCustomerReturnToArchive(
+            @PathVariable Long returnId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveCustomerReturnToArchive(returnId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Customer return moved to Archive"));
+    }
+
     @DeleteMapping("/customer-returns/{returnId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteCustomerReturn(
             @PathVariable Long returnId,
@@ -322,6 +382,16 @@ public class ArchiveController {
         String actor = authentication != null ? authentication.getName() : null;
         archiveService.moveMechanicToTrash(mechanicId, actor);
         return ResponseEntity.ok(ApiResponse.okMessage("Mechanic moved to Deleted Folder"));
+    }
+
+    @PutMapping("/services/{mechanicId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveMechanicToArchive(
+            @PathVariable Long mechanicId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveMechanicToArchive(mechanicId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Mechanic moved to Archive"));
     }
 
     @DeleteMapping("/services/{mechanicId}/permanent")

@@ -234,6 +234,33 @@ public class ArchiveService {
     }
 
     @Transactional
+    public void moveInventoryToArchive(Long inventoryId, String actorUsername) {
+        Inventory inv = inventoryRepository.findByIdWithRelationsNotPurged(inventoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted inventory item not found."));
+
+        if (!"Deleted".equals(inv.getStatus()) && inv.getDeletedAt() == null) {
+            throw new BadRequestException("Only items in the Deleted Folder can be moved to Archive.");
+        }
+
+        Product product = inv.getProduct();
+        inv.setStatus("Archived");
+        inv.setDeletedAt(null);
+        if (product.getPurgedAt() == null) {
+            product.setStatus("Archived");
+            product.setDeletedAt(null);
+        }
+        inventoryRepository.save(inv);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_INVENTORY")
+                .entityType("inventory")
+                .entityId(inventoryId)
+                .details("Moved inventory item from Deleted Folder to Archive: " + product.getProductName() + " (" + product.getSku() + ")")
+                .build());
+    }
+
+    @Transactional
     public void permanentDeleteInventory(Long inventoryId, String actorUsername) {
         Inventory inv = inventoryRepository.findByIdWithRelationsNotPurged(inventoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("Deleted inventory item not found."));
@@ -383,6 +410,36 @@ public class ArchiveService {
                 .entityType("product")
                 .entityId(productId)
                 .details("Moved product to Deleted Folder: " + product.getProductName() + " (" + product.getSku() + ")")
+                .build());
+    }
+
+    @Transactional
+    public void moveProductToArchive(Long productId, String actorUsername) {
+        Product product = productRepository.findByIdWithRelationsNotPurged(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted product not found."));
+
+        if (!"Deleted".equals(product.getStatus()) && product.getDeletedAt() == null) {
+            throw new BadRequestException("Only items in the Deleted Folder can be moved to Archive.");
+        }
+
+        product.setStatus("Archived");
+        product.setDeletedAt(null);
+        productRepository.save(product);
+
+        inventoryRepository.findByProductProductId(productId).ifPresent(inv -> {
+            if (inv.getPurgedAt() == null) {
+                inv.setStatus("Archived");
+                inv.setDeletedAt(null);
+                inventoryRepository.save(inv);
+            }
+        });
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_PRODUCT")
+                .entityType("product")
+                .entityId(productId)
+                .details("Moved product from Deleted Folder to Archive: " + product.getProductName() + " (" + product.getSku() + ")")
                 .build());
     }
 
@@ -546,6 +603,29 @@ public class ArchiveService {
                 .entityType("supplier")
                 .entityId(supplierId)
                 .details("Moved supplier to Deleted Folder: " + supplier.getSupplierName())
+                .build());
+    }
+
+    @Transactional
+    public void moveSupplierToArchive(Long supplierId, String actorUsername) {
+        Supplier supplier = supplierRepository.findById(supplierId)
+                .filter(s -> s.getPurgedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted supplier not found."));
+
+        if (!"Deleted".equals(supplier.getStatus()) && supplier.getDeletedAt() == null) {
+            throw new BadRequestException("Only items in the Deleted Folder can be moved to Archive.");
+        }
+
+        supplier.setStatus("Archived");
+        supplier.setDeletedAt(null);
+        supplierRepository.save(supplier);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_SUPPLIER")
+                .entityType("supplier")
+                .entityId(supplierId)
+                .details("Moved supplier from Deleted Folder to Archive: " + supplier.getSupplierName())
                 .build());
     }
 
@@ -735,6 +815,28 @@ public class ArchiveService {
     }
 
     @Transactional
+    public void moveOrderToArchive(Long orderId, String actorUsername) {
+        PurchaseOrder order = purchaseOrderRepository.findByIdWithRelationsNotPurged(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted purchase order not found."));
+
+        if (!"Deleted".equals(order.getStatus()) && order.getDeletedAt() == null) {
+            throw new BadRequestException("Only items in the Deleted Folder can be moved to Archive.");
+        }
+
+        order.setStatus("Archived");
+        order.setDeletedAt(null);
+        purchaseOrderRepository.save(order);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_PURCHASE_ORDER")
+                .entityType("purchase_order")
+                .entityId(orderId)
+                .details("Moved purchase order from Deleted Folder to Archive: " + order.getOrderCode())
+                .build());
+    }
+
+    @Transactional
     public void permanentDeleteOrder(Long orderId, String actorUsername) {
         PurchaseOrder order = purchaseOrderRepository.findByIdWithRelationsNotPurged(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Deleted purchase order not found."));
@@ -906,6 +1008,29 @@ public class ArchiveService {
                 .entityType("supplier_return")
                 .entityId(returnId)
                 .details("Moved supplier return to Deleted Folder: " + code)
+                .build());
+    }
+
+    @Transactional
+    public void moveSupplierReturnToArchive(Long returnId, String actorUsername) {
+        SupplierReturn sr = supplierReturnRepository.findByIdWithRelationsNotPurged(returnId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted supplier return not found."));
+
+        if (!"Deleted".equals(sr.getStatus()) && sr.getDeletedAt() == null) {
+            throw new BadRequestException("Only items in the Deleted Folder can be moved to Archive.");
+        }
+
+        sr.setStatus("Archived");
+        sr.setDeletedAt(null);
+        supplierReturnRepository.save(sr);
+
+        String code = formatSupplierReturnCode(returnId);
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_SUPPLIER_RETURN")
+                .entityType("supplier_return")
+                .entityId(returnId)
+                .details("Moved supplier return from Deleted Folder to Archive: " + code)
                 .build());
     }
 
@@ -1092,6 +1217,28 @@ public class ArchiveService {
     }
 
     @Transactional
+    public void moveCustomerReturnToArchive(Long returnId, String actorUsername) {
+        CustomerReturn cr = customerReturnRepository.findByIdWithRelationsNotPurged(returnId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted customer return not found."));
+
+        if (!"Deleted".equals(cr.getStatus()) && cr.getDeletedAt() == null) {
+            throw new BadRequestException("Only items in the Deleted Folder can be moved to Archive.");
+        }
+
+        cr.setStatus("Archived");
+        cr.setDeletedAt(null);
+        customerReturnRepository.save(cr);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_CUSTOMER_RETURN")
+                .entityType("customer_return")
+                .entityId(returnId)
+                .details("Moved customer return from Deleted Folder to Archive: " + cr.getRmaNumber())
+                .build());
+    }
+
+    @Transactional
     public void permanentDeleteCustomerReturn(Long returnId, String actorUsername) {
         CustomerReturn cr = customerReturnRepository.findByIdWithRelationsNotPurged(returnId)
                 .orElseThrow(() -> new ResourceNotFoundException("Deleted customer return not found."));
@@ -1265,6 +1412,29 @@ public class ArchiveService {
                 .entityType("mechanic")
                 .entityId(mechanicId)
                 .details("Moved mechanic to Deleted Folder: " + mechanic.getFullName())
+                .build());
+    }
+
+    @Transactional
+    public void moveMechanicToArchive(Long mechanicId, String actorUsername) {
+        Mechanic mechanic = mechanicRepository.findById(mechanicId)
+                .filter(m -> m.getPurgedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted mechanic not found."));
+
+        if (!"Deleted".equals(mechanic.getStatus()) && mechanic.getDeletedAt() == null) {
+            throw new BadRequestException("Only items in the Deleted Folder can be moved to Archive.");
+        }
+
+        mechanic.setStatus("Archived");
+        mechanic.setDeletedAt(null);
+        mechanicRepository.save(mechanic);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_MECHANIC")
+                .entityType("mechanic")
+                .entityId(mechanicId)
+                .details("Moved mechanic from Deleted Folder to Archive: " + mechanic.getFullName())
                 .build());
     }
 
