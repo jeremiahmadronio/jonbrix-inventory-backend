@@ -13,4 +13,3 @@ public interface SpecificCategoryRepository extends JpaRepository<SpecificCatego
 
     List<SpecificCategory> findByCategoryCategoryIdOrderByNameAsc(Long categoryId);
 }
-    

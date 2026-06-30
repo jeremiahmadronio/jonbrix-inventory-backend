@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.auth.seed;
 
 import com.jonbrix.inventory.auth.model.Permission;
+import com.jonbrix.inventory.auth.model.PermissionCatalog;
 import com.jonbrix.inventory.auth.model.Role;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.PermissionRepository;
@@ -26,25 +27,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class RootAdminSeeder implements ApplicationRunner {
 
-    private static final List<String> ALL_ACTIONS = List.of("View", "Add", "Edit", "Delete", "Export");
-    private static final List<String> ALL_MODULES = List.of(
-            "Dashboard",
-            "Sales",
-            "Mechanic Services",
-            "Inventory",
-            "Products",
-            "Suppliers",
-            "Orders",
-            "Forecasting",
-            "Stock Prediction",
-            "Reports",
-            "Archive",
-            "User Management",
-            "Role Permissions",
-            "Audit Log",
-            "Supplier Return"
-    );
-
     private final RoleRepository roleRepository;
     private final PermissionRepository permissionRepository;
     private final UserRepository userRepository;
@@ -68,73 +50,60 @@ public class RootAdminSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        Map<String, Permission> permissionIndex = ensurePermissions();
-        Role adminRole = ensureDefaultRoles(permissionIndex);
+        Map<String, Permission> canonicalIndex = ensurePermissions();
+        Role adminRole = ensureDefaultRoles(canonicalIndex);
         seedRootAdmin(adminRole);
     }
 
     private Map<String, Permission> ensurePermissions() {
-        Map<String, Permission> index = new HashMap<>();
+        Map<String, Permission> existingIndex = new HashMap<>();
         for (Permission existing : permissionRepository.findAll()) {
-            index.put(permissionKey(existing.getModuleName(), existing.getActionName()), existing);
+            existingIndex.put(
+                    PermissionCatalog.key(existing.getModuleName(), existing.getActionName()),
+                    existing
+            );
         }
 
-        for (String moduleName : ALL_MODULES) {
-            for (String actionName : ALL_ACTIONS) {
-                String key = permissionKey(moduleName, actionName);
-                if (!index.containsKey(key)) {
-                    Permission saved = permissionRepository.save(
+        Map<String, Permission> canonicalIndex = new HashMap<>();
+        for (PermissionCatalog.ModuleDef module : PermissionCatalog.MODULES) {
+            for (PermissionCatalog.ActionDef action : module.actions()) {
+                String key = PermissionCatalog.key(module.id(), action.id());
+                Permission permission = existingIndex.get(key);
+                if (permission == null) {
+                    permission = permissionRepository.save(
                             Permission.builder()
-                                    .moduleName(moduleName)
-                                    .actionName(actionName)
+                                    .moduleName(module.id())
+                                    .actionName(action.id())
                                     .build()
                     );
-                    index.put(key, saved);
                 }
+                canonicalIndex.put(key, permission);
             }
         }
-        return index;
+        return canonicalIndex;
     }
 
-    private Role ensureDefaultRoles(Map<String, Permission> permissionIndex) {
+    private Role ensureDefaultRoles(Map<String, Permission> canonicalIndex) {
         Role adminRole = ensureRole(
                 "Administrator",
                 "Full system access across all modules",
-                buildAllPermissions(permissionIndex),
+                new HashSet<>(canonicalIndex.values()),
                 true
         );
 
         ensureRole(
                 "Manager",
-                "Store operations, inventory, orders, and reporting",
-                buildRolePermissions(permissionIndex, Map.ofEntries(
-                        Map.entry("Dashboard", List.of("View", "Export")),
-                        Map.entry("Sales", List.of("View", "Add", "Edit", "Export")),
-                        Map.entry("Mechanic Services", List.of("View", "Add", "Edit", "Export")),
-                        Map.entry("Inventory", List.of("View", "Add", "Edit", "Export")),
-                        Map.entry("Products", List.of("View", "Add", "Edit", "Export")),
-                        Map.entry("Suppliers", List.of("View", "Add", "Edit", "Export")),
-                        Map.entry("Orders", List.of("View", "Add", "Edit", "Export")),
-                        Map.entry("Reports", List.of("View", "Export")),
-                        Map.entry("Forecasting", List.of("View", "Export")),
-                        Map.entry("Stock Prediction", List.of("View", "Export")),
-                        Map.entry("Archive", List.of("View")),
-                        Map.entry("Supplier Return", List.of("View", "Add", "Edit", "Export")),
-                        Map.entry("Audit Log", List.of("View", "Export"))
-                )),
-                false
-        );
-
-        ensureRole(
-                "Sales Staff",
-                "Sales, product lookup, and stock viewing",
-                buildRolePermissions(permissionIndex, Map.of(
-                        "Dashboard", List.of("View"),
-                        "Sales", List.of("View", "Add"),
-                        "Mechanic Services", List.of("View", "Add"),
-                        "Inventory", List.of("View"),
-                        "Products", List.of("View"),
-                        "Supplier Return", List.of("View", "Add")
+                "Store operations, inventory, orders, forecasting, and reporting",
+                buildRolePermissions(canonicalIndex, Map.ofEntries(
+                        Map.entry("dashboard", List.of("sales-summary", "sales-chart", "stock-alerts", "recent-activity")),
+                        Map.entry("sales", List.of("view-transactions", "cashier-logs")),
+                        Map.entry("services", List.of("view-services", "manage-mechanics")),
+                        Map.entry("inventory", List.of("view-stock", "adjust-stock")),
+                        Map.entry("products", List.of("view-products", "create-product", "edit-product")),
+                        Map.entry("suppliers", List.of("view-suppliers", "edit-supplier")),
+                        Map.entry("orders", List.of("view-orders", "create-order", "receive-order")),
+                        Map.entry("forecasting", List.of("view-forecasting", "view-stock-prediction")),
+                        Map.entry("reports", List.of("view-reports", "export-reports"))
                 )),
                 false
         );
@@ -142,8 +111,24 @@ public class RootAdminSeeder implements ApplicationRunner {
         ensureRole(
                 "Cashier",
                 "POS sales terminal access",
-                buildRolePermissions(permissionIndex, Map.of(
-                        "Sales", List.of("View", "Add")
+                buildRolePermissions(canonicalIndex, Map.of(
+                        "dashboard", List.of("sales-summary"),
+                        "pos", List.of("process-sale", "apply-discount", "manage-shift"),
+                        "sales", List.of("view-transactions")
+                )),
+                false
+        );
+
+        ensureRole(
+                "Sales Staff",
+                "Sales, product lookup, and stock viewing",
+                buildRolePermissions(canonicalIndex, Map.of(
+                        "dashboard", List.of("sales-summary", "sales-chart", "stock-alerts"),
+                        "sales", List.of("view-transactions"),
+                        "inventory", List.of("view-stock"),
+                        "products", List.of("view-products"),
+                        "suppliers", List.of("view-suppliers"),
+                        "orders", List.of("view-orders", "create-return")
                 )),
                 false
         );
@@ -155,21 +140,52 @@ public class RootAdminSeeder implements ApplicationRunner {
             String roleName,
             String description,
             Set<Permission> targetPermissions,
-            boolean syncExistingPermissions
+            boolean forceFullSync
     ) {
         return roleRepository.findByRoleNameIgnoreCaseWithPermissions(roleName)
                 .map(existing -> {
-                    if (syncExistingPermissions && existing.getPermissions().size() < targetPermissions.size()) {
-                        existing.getPermissions().addAll(targetPermissions);
-                        return roleRepository.save(existing);
+                    boolean dirty = false;
+
+                    if (forceFullSync) {
+                        if (!Boolean.TRUE.equals(existing.getIsActive())) {
+                            existing.setIsActive(true);
+                            dirty = true;
+                        }
+                        if (existing.getDeletedAt() != null) {
+                            existing.setDeletedAt(null);
+                            dirty = true;
+                        }
+                        if (existing.getPurgedAt() != null) {
+                            existing.setPurgedAt(null);
+                            dirty = true;
+                        }
+                        Set<Long> currentIds = existing.getPermissions().stream()
+                                .map(Permission::getPermissionId)
+                                .collect(java.util.stream.Collectors.toSet());
+                        Set<Long> targetIds = targetPermissions.stream()
+                                .map(Permission::getPermissionId)
+                                .collect(java.util.stream.Collectors.toSet());
+                        if (!currentIds.equals(targetIds)) {
+                            existing.setPermissions(new HashSet<>(targetPermissions));
+                            dirty = true;
+                        }
+                    } else {
+                        boolean hasAnyCanonical = existing.getPermissions().stream()
+                                .anyMatch(p -> PermissionCatalog.isCanonical(p.getModuleName(), p.getActionName()));
+                        if (!hasAnyCanonical) {
+                            existing.setPermissions(new HashSet<>(targetPermissions));
+                            dirty = true;
+                        }
                     }
-                    return existing;
+
+                    return dirty ? roleRepository.save(existing) : existing;
                 })
                 .orElseGet(() -> roleRepository.save(
                         Role.builder()
                                 .roleName(roleName)
                                 .description(description)
-                                .permissions(targetPermissions)
+                                .isActive(true)
+                                .permissions(new HashSet<>(targetPermissions))
                                 .build()
                 ));
     }
@@ -242,10 +258,6 @@ public class RootAdminSeeder implements ApplicationRunner {
         });
     }
 
-    private Set<Permission> buildAllPermissions(Map<String, Permission> index) {
-        return new HashSet<>(index.values());
-    }
-
     private Set<Permission> buildRolePermissions(
             Map<String, Permission> index,
             Map<String, List<String>> matrix
@@ -253,16 +265,12 @@ public class RootAdminSeeder implements ApplicationRunner {
         Set<Permission> result = new HashSet<>();
         for (Map.Entry<String, List<String>> entry : matrix.entrySet()) {
             for (String action : entry.getValue()) {
-                Permission p = index.get(permissionKey(entry.getKey(), action));
+                Permission p = index.get(PermissionCatalog.key(entry.getKey(), action));
                 if (p != null) {
                     result.add(p);
                 }
             }
         }
         return result;
-    }
-
-    private String permissionKey(String moduleName, String actionName) {
-        return moduleName + "::" + actionName;
     }
 }

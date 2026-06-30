@@ -4,6 +4,7 @@ import com.jonbrix.inventory.auth.dto.AuthUserResponse;
 import com.jonbrix.inventory.auth.dto.LoginRequest;
 import com.jonbrix.inventory.auth.dto.LoginResponse;
 import com.jonbrix.inventory.auth.model.Permission;
+import com.jonbrix.inventory.auth.model.PermissionCatalog;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.shared.audit.model.AuditLog;
@@ -226,12 +227,23 @@ public class AuthService {
     }
 
     private AuthUserResponse toAuthUserResponse(User user, boolean rootAdmin) {
-        Map<String, List<String>> permissionsMap = new LinkedHashMap<>();
-        if (user.getRole() != null && user.getRole().getPermissions() != null) {
-            for (Permission permission : user.getRole().getPermissions()) {
-                permissionsMap
-                        .computeIfAbsent(permission.getModuleName(), k -> new ArrayList<>())
-                        .add(permission.getActionName());
+        boolean isSystemAdmin = rootAdmin
+                || (user.getRole() != null && "Administrator".equalsIgnoreCase(user.getRole().getRoleName()));
+
+        Map<String, List<String>> permissionsMap;
+        if (isSystemAdmin) {
+            permissionsMap = PermissionCatalog.buildFullPermissionsMap();
+        } else {
+            permissionsMap = new LinkedHashMap<>();
+            if (user.getRole() != null && user.getRole().getPermissions() != null) {
+                for (Permission permission : user.getRole().getPermissions()) {
+                    if (!PermissionCatalog.isCanonical(permission.getModuleName(), permission.getActionName())) {
+                        continue;
+                    }
+                    permissionsMap
+                            .computeIfAbsent(permission.getModuleName(), k -> new ArrayList<>())
+                            .add(permission.getActionName());
+                }
             }
         }
 

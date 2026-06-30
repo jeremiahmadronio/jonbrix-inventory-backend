@@ -41,7 +41,7 @@ public class UserManagementService {
                         && "Administrator".equalsIgnoreCase(u.getRole().getRoleName()))
                 .count();
 
-        List<String> roleNames = roleRepository.findAll().stream()
+        List<String> roleNames = roleRepository.findAllActiveWithPermissions().stream()
                 .map(Role::getRoleName)
                 .filter(name -> name != null && !name.isBlank())
                 .sorted(String.CASE_INSENSITIVE_ORDER)
