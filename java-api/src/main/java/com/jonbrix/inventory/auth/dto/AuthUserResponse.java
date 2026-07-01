@@ -26,5 +26,7 @@ public class AuthUserResponse {
     @JsonProperty("isRootAdmin")
     private boolean isRootAdmin;
 
+    private boolean mustChangePassword;
+
     private Map<String, List<String>> permissions;
 }

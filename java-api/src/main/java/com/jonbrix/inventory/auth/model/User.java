@@ -31,7 +31,7 @@ public class User {
     @Column(name = "employee_code", unique = true, length = 50)
     private String employeeCode;
 
-    @Column(name = "email", unique = true, length = 255)
+    @Column(name = "email", length = 255)
     private String email;
 
     @Convert(converter = AesStringConverter.class)
@@ -51,6 +51,10 @@ public class User {
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private Boolean isActive = true;
+
+    @Column(name = "is_locked", nullable = false)
+    @Builder.Default
+    private Boolean isLocked = false;
 
     @Column(name = "must_change_password", nullable = false)
     @Builder.Default

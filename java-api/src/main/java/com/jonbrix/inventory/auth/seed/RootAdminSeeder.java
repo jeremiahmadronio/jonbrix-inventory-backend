@@ -213,6 +213,10 @@ public class RootAdminSeeder implements ApplicationRunner {
                 existing.setIsActive(true);
                 dirty = true;
             }
+            if (Boolean.TRUE.equals(existing.getIsLocked())) {
+                existing.setIsLocked(false);
+                dirty = true;
+            }
             if (existing.getFailedAttempts() == null || existing.getFailedAttempts() != 0) {
                 existing.setFailedAttempts(0);
                 dirty = true;

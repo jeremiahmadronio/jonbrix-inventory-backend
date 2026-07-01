@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.auth.service;
 
 import com.jonbrix.inventory.auth.dto.AuthUserResponse;
+import com.jonbrix.inventory.auth.dto.ChangePasswordRequest;
 import com.jonbrix.inventory.auth.dto.LoginRequest;
 import com.jonbrix.inventory.auth.dto.LoginResponse;
 import com.jonbrix.inventory.auth.model.Permission;
@@ -9,6 +10,7 @@ import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.shared.audit.model.AuditLog;
 import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
 import com.jonbrix.inventory.shared.exception.UnauthorizedException;
@@ -55,6 +57,9 @@ public class AuthService {
 
         if (!Boolean.TRUE.equals(user.getIsActive())) {
             throw new ForbiddenException("This account is inactive");
+        }
+        if (Boolean.TRUE.equals(user.getIsLocked())) {
+            throw new ForbiddenException("This account is locked. Please contact your administrator.");
         }
 
         String storedHash = user.getPasswordHash();
@@ -122,6 +127,9 @@ public class AuthService {
         if (!Boolean.TRUE.equals(user.getIsActive())) {
             throw new ForbiddenException("This account is inactive");
         }
+        if (Boolean.TRUE.equals(user.getIsLocked())) {
+            throw new ForbiddenException("This account is locked. Please contact your administrator.");
+        }
 
         return toAuthUserResponse(user, isRootAdmin(user));
     }
@@ -151,6 +159,44 @@ public class AuthService {
 
         user.setSessionLastActive(OffsetDateTime.now());
         userRepository.save(user);
+    }
+
+    @Transactional
+    public AuthUserResponse changePassword(String username, ChangePasswordRequest request) {
+        User user = userRepository.findActiveByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new UnauthorizedException("Authenticated user not found"));
+
+        if (!Boolean.TRUE.equals(user.getIsActive())) {
+            throw new ForbiddenException("This account is inactive");
+        }
+
+        if (user.getPasswordHash() == null
+                || !passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+            throw new BadRequestException("Current password is incorrect.");
+        }
+
+        String newPassword = request.getNewPassword();
+        if (newPassword == null || newPassword.length() < 8) {
+            throw new BadRequestException("New password must be at least 8 characters.");
+        }
+        if (!newPassword.equals(request.getConfirmPassword())) {
+            throw new BadRequestException("New password and confirmation do not match.");
+        }
+        if (passwordEncoder.matches(newPassword, user.getPasswordHash())) {
+            throw new BadRequestException("New password must be different from your current password.");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.setMustChangePassword(false);
+        User saved = userRepository.save(user);
+
+        recordAudit(
+                saved,
+                "CHANGE_PASSWORD",
+                "User '" + saved.getUsername() + "' updated their password"
+        );
+
+        return toAuthUserResponse(saved, isRootAdmin(saved));
     }
 
     private Optional<User> findUserByIdentifier(String identifier) {
@@ -185,12 +231,15 @@ public class AuthService {
         user.setFailedAttempts(nextAttempts);
 
         if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
-            user.setIsActive(false);
+            user.setIsLocked(true);
+            user.setCurrentSessionToken(null);
+            user.setSessionLastActive(null);
+            user.setSessionDeviceInfo(null);
             userRepository.save(user);
             recordAudit(
                     user,
                     "ACCOUNT_LOCKOUT",
-                    "Account deactivated after " + nextAttempts + " failed login attempts."
+                    "Account locked after " + nextAttempts + " failed login attempts."
             );
         } else {
             userRepository.save(user);
@@ -256,6 +305,7 @@ public class AuthService {
                 .role(user.getRole() != null ? user.getRole().getRoleName() : null)
                 .avatarUrl(user.getAvatarUrl())
                 .isRootAdmin(rootAdmin)
+                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
                 .permissions(permissionsMap)
                 .build();
     }

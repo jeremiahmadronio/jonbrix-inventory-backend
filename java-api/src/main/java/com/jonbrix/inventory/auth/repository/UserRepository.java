@@ -25,6 +25,30 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r
+            WHERE u.userId = :userId
+            """)
+    Optional<User> findByIdWithRole(@Param("userId") Long userId);
+
+    @Query("""
+            SELECT DISTINCT u FROM User u
+            WHERE LOWER(TRIM(u.username)) = LOWER(TRIM(:username))
+              AND u.deletedAt IS NULL
+              AND u.purgedAt IS NULL
+            """)
+    Optional<User> findLiveByUsernameIgnoreCase(@Param("username") String username);
+
+    @Query("""
+            SELECT DISTINCT u FROM User u
+            WHERE u.email IS NOT NULL
+              AND LOWER(TRIM(u.email)) = LOWER(TRIM(:email))
+              AND u.deletedAt IS NULL
+              AND u.purgedAt IS NULL
+            """)
+    Optional<User> findLiveByEmailIgnoreCase(@Param("email") String email);
+
+    @Query("""
+            SELECT DISTINCT u FROM User u
+            JOIN FETCH u.role r
             LEFT JOIN FETCH r.permissions
             WHERE u.deletedAt IS NULL
               AND u.purgedAt IS NULL

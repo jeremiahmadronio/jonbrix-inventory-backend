@@ -1,6 +1,7 @@
 package com.jonbrix.inventory.auth.controller;
 
 import com.jonbrix.inventory.auth.dto.AuthUserResponse;
+import com.jonbrix.inventory.auth.dto.ChangePasswordRequest;
 import com.jonbrix.inventory.auth.dto.LoginRequest;
 import com.jonbrix.inventory.auth.dto.LoginResponse;
 import com.jonbrix.inventory.auth.dto.LogoutRequest;
@@ -58,5 +59,14 @@ public class AuthController {
     public ResponseEntity<ApiResponse<Void>> heartbeat(Authentication authentication) {
         authService.heartbeat(authentication.getName());
         return ResponseEntity.ok(ApiResponse.okMessage("Session active"));
+    }
+
+    @PostMapping("/change-password")
+    public ResponseEntity<ApiResponse<AuthUserResponse>> changePassword(
+            Authentication authentication,
+            @Valid @RequestBody ChangePasswordRequest request
+    ) {
+        AuthUserResponse updated = authService.changePassword(authentication.getName(), request);
+        return ResponseEntity.ok(ApiResponse.ok("Password updated successfully", updated));
     }
 }
