@@ -6,9 +6,15 @@ import com.jonbrix.inventory.archive.dto.ArchivedInventoryItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedMechanicItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedOrderItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedProductItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedRoleItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedSupplierItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedSupplierReturnItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedUserItemResponse;
+import com.jonbrix.inventory.archive.dto.UpdateArchiveRetentionRequest;
+import com.jonbrix.inventory.auth.model.PermissionCatalog;
+import com.jonbrix.inventory.auth.model.Role;
 import com.jonbrix.inventory.auth.model.User;
+import com.jonbrix.inventory.auth.repository.RoleRepository;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.model.Category;
 import com.jonbrix.inventory.catalog.model.Product;
@@ -33,6 +39,7 @@ import com.jonbrix.inventory.shared.audit.model.AuditLog;
 import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
+import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
 import com.jonbrix.inventory.shared.settings.model.SystemSetting;
 import com.jonbrix.inventory.shared.settings.repository.SystemSettingRepository;
@@ -70,6 +77,7 @@ public class ArchiveService {
     private final MechanicRepository mechanicRepository;
     private final SystemSettingRepository systemSettingRepository;
     private final UserRepository userRepository;
+    private final RoleRepository roleRepository;
     private final AuditLogRepository auditLogRepository;
 
     @Transactional(readOnly = true)
@@ -1523,6 +1531,413 @@ public class ArchiveService {
                 .unitOfMeasurement(p.getUnitOfMeasurement())
                 .status(inv.getStatus())
                 .updatedAt(inv.getUpdatedAt())
+                .deletedAt("Deleted".equals(stage) ? effectiveDeletedAt : null)
+                .daysRemaining(daysRemaining)
+                .scheduledDeleteDate(scheduledDeleteDate)
+                .build();
+    }
+
+    // ──────────────────────────── USERS ────────────────────────────
+
+    @Transactional(readOnly = true)
+    public PagedResponse<ArchivedUserItemResponse> listArchivedUsers(
+            String stage,
+            int page,
+            int size,
+            String search
+    ) {
+        String normalizedStage = normalizeStage(stage);
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        String query = search == null ? "" : search.trim().toLowerCase();
+        int retentionDays = readRetentionDays();
+
+        List<User> raw = "Archived".equals(normalizedStage)
+                ? userRepository.findAllArchivedWithRole()
+                : userRepository.findAllDeletedWithRole();
+
+        List<User> filtered = query.isEmpty()
+                ? raw
+                : raw.stream()
+                        .filter(u -> {
+                            String code = formatUserCode(u);
+                            String roleName = u.getRole() != null ? u.getRole().getRoleName() : null;
+                            return containsIgnoreCase(code, query)
+                                    || containsIgnoreCase(u.getUsername(), query)
+                                    || containsIgnoreCase(u.getFullName(), query)
+                                    || containsIgnoreCase(u.getEmail(), query)
+                                    || containsIgnoreCase(roleName, query);
+                        })
+                        .toList();
+
+        long totalItems = filtered.size();
+        int totalPages = Math.max(1, (int) Math.ceil((double) totalItems / safeSize));
+        int fromIndex = Math.min((safePage - 1) * safeSize, filtered.size());
+        int toIndex = Math.min(fromIndex + safeSize, filtered.size());
+
+        OffsetDateTime now = OffsetDateTime.now();
+        List<ArchivedUserItemResponse> items = filtered.subList(fromIndex, toIndex).stream()
+                .map(u -> toArchivedUserResponse(u, normalizedStage, retentionDays, now))
+                .toList();
+
+        return PagedResponse.<ArchivedUserItemResponse>builder()
+                .items(items)
+                .page(safePage)
+                .size(safeSize)
+                .totalItems(totalItems)
+                .totalPages(totalPages)
+                .build();
+    }
+
+    @Transactional
+    public void restoreUser(Long userId, String actorUsername) {
+        User user = userRepository.findByIdNotPurgedWithRole(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Archived or deleted user not found."));
+
+        if (Boolean.TRUE.equals(user.getIsActive()) && user.getDeletedAt() == null) {
+            throw new BadRequestException("User is already active.");
+        }
+
+        if (user.getRole() != null
+                && (!Boolean.TRUE.equals(user.getRole().getIsActive())
+                || user.getRole().getDeletedAt() != null
+                || user.getRole().getPurgedAt() != null)) {
+            throw new BadRequestException(
+                    "Cannot restore user because their assigned role '"
+                            + user.getRole().getRoleName()
+                            + "' is archived or deleted. Restore the role first."
+            );
+        }
+
+        userRepository.findLiveByUsernameIgnoreCase(user.getUsername()).ifPresent(existing -> {
+            if (!existing.getUserId().equals(user.getUserId())) {
+                throw new DuplicateResourceException(
+                        "Cannot restore user: username '" + user.getUsername() + "' is already used by another account."
+                );
+            }
+        });
+
+        if (user.getEmail() != null && !user.getEmail().isBlank()) {
+            userRepository.findLiveByEmailIgnoreCase(user.getEmail()).ifPresent(existing -> {
+                if (!existing.getUserId().equals(user.getUserId())) {
+                    throw new DuplicateResourceException(
+                            "Cannot restore user: email '" + user.getEmail() + "' is already used by another account."
+                    );
+                }
+            });
+        }
+
+        user.setIsActive(true);
+        user.setDeletedAt(null);
+        user.setIsLocked(false);
+        user.setFailedAttempts(0);
+        userRepository.save(user);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("RESTORE_USER")
+                .entityType("user")
+                .entityId(userId)
+                .details("Restored user account: " + user.getUsername() + " (" + user.getFullName() + ")")
+                .build());
+    }
+
+    @Transactional
+    public void moveUserToTrash(Long userId, String actorUsername) {
+        User user = userRepository.findByIdNotPurgedWithRole(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Archived user not found."));
+
+        if (user.getDeletedAt() != null) {
+            throw new BadRequestException("User is already in the Deleted Folder.");
+        }
+
+        user.setIsActive(false);
+        user.setDeletedAt(OffsetDateTime.now());
+        user.setCurrentSessionToken(null);
+        user.setSessionLastActive(null);
+        user.setSessionDeviceInfo(null);
+        userRepository.save(user);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("TRASH_USER")
+                .entityType("user")
+                .entityId(userId)
+                .details("Moved user to Deleted Folder: " + user.getUsername())
+                .build());
+    }
+
+    @Transactional
+    public void moveUserToArchive(Long userId, String actorUsername) {
+        User user = userRepository.findByIdNotPurgedWithRole(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted user not found."));
+
+        if (user.getDeletedAt() == null) {
+            throw new BadRequestException("Only users in the Deleted Folder can be moved to Archive.");
+        }
+
+        userRepository.findLiveByUsernameIgnoreCase(user.getUsername()).ifPresent(existing -> {
+            if (!existing.getUserId().equals(user.getUserId())) {
+                throw new DuplicateResourceException(
+                        "Cannot move user to Archive: username '" + user.getUsername() + "' is already used by another account."
+                );
+            }
+        });
+
+        if (user.getEmail() != null && !user.getEmail().isBlank()) {
+            userRepository.findLiveByEmailIgnoreCase(user.getEmail()).ifPresent(existing -> {
+                if (!existing.getUserId().equals(user.getUserId())) {
+                    throw new DuplicateResourceException(
+                            "Cannot move user to Archive: email '" + user.getEmail() + "' is already used by another account."
+                    );
+                }
+            });
+        }
+
+        user.setIsActive(false);
+        user.setDeletedAt(null);
+        userRepository.save(user);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_USER")
+                .entityType("user")
+                .entityId(userId)
+                .details("Moved user from Deleted Folder to Archive: " + user.getUsername())
+                .build());
+    }
+
+    @Transactional
+    public void permanentDeleteUser(Long userId, String actorUsername) {
+        User user = userRepository.findByIdNotPurgedWithRole(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted user not found."));
+
+        if (user.getDeletedAt() == null) {
+            throw new BadRequestException("Only users in the Deleted Folder can be permanently deleted.");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        user.setIsActive(false);
+        user.setPurgedAt(now);
+        userRepository.save(user);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("PERMANENT_DELETE_USER")
+                .entityType("user")
+                .entityId(userId)
+                .details("Permanently deleted user account: " + user.getUsername())
+                .build());
+    }
+
+    private ArchivedUserItemResponse toArchivedUserResponse(
+            User u,
+            String stage,
+            int retentionDays,
+            OffsetDateTime now
+    ) {
+        OffsetDateTime effectiveDeletedAt = u.getDeletedAt() != null ? u.getDeletedAt() : u.getCreatedAt();
+        Long daysRemaining = null;
+        LocalDate scheduledDeleteDate = null;
+
+        if ("Deleted".equals(stage) && retentionDays > 0 && effectiveDeletedAt != null) {
+            OffsetDateTime scheduledAt = effectiveDeletedAt.plusDays(retentionDays);
+            long secondsLeft = Duration.between(now, scheduledAt).getSeconds();
+            daysRemaining = secondsLeft <= 0 ? 0L : (long) Math.ceil(secondsLeft / 86400.0);
+            scheduledDeleteDate = scheduledAt.toLocalDate();
+        }
+
+        return ArchivedUserItemResponse.builder()
+                .userId(u.getUserId())
+                .userCode(formatUserCode(u))
+                .username(u.getUsername())
+                .fullName(u.getFullName())
+                .email(u.getEmail())
+                .roleName(u.getRole() != null ? u.getRole().getRoleName() : "—")
+                .status("Deleted".equals(stage) ? "Deleted" : "Archived")
+                .createdAt(u.getCreatedAt())
+                .deletedAt("Deleted".equals(stage) ? effectiveDeletedAt : null)
+                .daysRemaining(daysRemaining)
+                .scheduledDeleteDate(scheduledDeleteDate)
+                .build();
+    }
+
+    private String formatUserCode(User u) {
+        if (u.getEmployeeCode() != null && !u.getEmployeeCode().isBlank()) {
+            return u.getEmployeeCode().trim();
+        }
+        return String.format("USR-%03d", u.getUserId());
+    }
+
+    // ──────────────────────────── ROLES ────────────────────────────
+
+    @Transactional(readOnly = true)
+    public PagedResponse<ArchivedRoleItemResponse> listArchivedRoles(
+            String stage,
+            int page,
+            int size,
+            String search
+    ) {
+        String normalizedStage = normalizeStage(stage);
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        String query = search == null ? "" : search.trim().toLowerCase();
+        int retentionDays = readRetentionDays();
+
+        List<Role> raw = "Archived".equals(normalizedStage)
+                ? roleRepository.findAllArchivedWithPermissions()
+                : roleRepository.findAllDeletedWithPermissions();
+
+        List<Role> filtered = query.isEmpty()
+                ? raw
+                : raw.stream()
+                        .filter(r -> containsIgnoreCase(r.getRoleName(), query)
+                                || containsIgnoreCase(r.getDescription(), query))
+                        .toList();
+
+        long totalItems = filtered.size();
+        int totalPages = Math.max(1, (int) Math.ceil((double) totalItems / safeSize));
+        int fromIndex = Math.min((safePage - 1) * safeSize, filtered.size());
+        int toIndex = Math.min(fromIndex + safeSize, filtered.size());
+
+        OffsetDateTime now = OffsetDateTime.now();
+        List<ArchivedRoleItemResponse> items = filtered.subList(fromIndex, toIndex).stream()
+                .map(r -> toArchivedRoleResponse(r, normalizedStage, retentionDays, now))
+                .toList();
+
+        return PagedResponse.<ArchivedRoleItemResponse>builder()
+                .items(items)
+                .page(safePage)
+                .size(safeSize)
+                .totalItems(totalItems)
+                .totalPages(totalPages)
+                .build();
+    }
+
+    @Transactional
+    public void restoreRole(Long roleId, String actorUsername) {
+        Role role = roleRepository.findByIdNotPurgedWithPermissions(roleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Archived or deleted role not found."));
+
+        if (Boolean.TRUE.equals(role.getIsActive()) && role.getDeletedAt() == null) {
+            throw new BadRequestException("Role is already active.");
+        }
+
+        role.setIsActive(true);
+        role.setDeletedAt(null);
+        roleRepository.save(role);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("RESTORE_ROLE")
+                .entityType("role")
+                .entityId(roleId)
+                .details("Restored role: " + role.getRoleName())
+                .build());
+    }
+
+    @Transactional
+    public void moveRoleToTrash(Long roleId, String actorUsername) {
+        Role role = roleRepository.findByIdNotPurgedWithPermissions(roleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Archived role not found."));
+
+        if (role.getDeletedAt() != null) {
+            throw new BadRequestException("Role is already in the Deleted Folder.");
+        }
+        if ("Administrator".equalsIgnoreCase(role.getRoleName())) {
+            throw new BadRequestException("Administrator role cannot be moved to Deleted Folder.");
+        }
+
+        role.setIsActive(false);
+        role.setDeletedAt(OffsetDateTime.now());
+        roleRepository.save(role);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("TRASH_ROLE")
+                .entityType("role")
+                .entityId(roleId)
+                .details("Moved role to Deleted Folder: " + role.getRoleName())
+                .build());
+    }
+
+    @Transactional
+    public void moveRoleToArchive(Long roleId, String actorUsername) {
+        Role role = roleRepository.findByIdNotPurgedWithPermissions(roleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted role not found."));
+
+        if (role.getDeletedAt() == null) {
+            throw new BadRequestException("Only roles in the Deleted Folder can be moved to Archive.");
+        }
+
+        role.setIsActive(false);
+        role.setDeletedAt(null);
+        roleRepository.save(role);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_ROLE")
+                .entityType("role")
+                .entityId(roleId)
+                .details("Moved role from Deleted Folder to Archive: " + role.getRoleName())
+                .build());
+    }
+
+    @Transactional
+    public void permanentDeleteRole(Long roleId, String actorUsername) {
+        Role role = roleRepository.findByIdNotPurgedWithPermissions(roleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted role not found."));
+
+        if (role.getDeletedAt() == null) {
+            throw new BadRequestException("Only roles in the Deleted Folder can be permanently deleted.");
+        }
+        if ("Administrator".equalsIgnoreCase(role.getRoleName())) {
+            throw new BadRequestException("Administrator role cannot be permanently deleted.");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        role.setIsActive(false);
+        role.setPurgedAt(now);
+        roleRepository.save(role);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("PERMANENT_DELETE_ROLE")
+                .entityType("role")
+                .entityId(roleId)
+                .details("Permanently deleted role: " + role.getRoleName())
+                .build());
+    }
+
+    private ArchivedRoleItemResponse toArchivedRoleResponse(
+            Role r,
+            String stage,
+            int retentionDays,
+            OffsetDateTime now
+    ) {
+        OffsetDateTime effectiveDeletedAt = r.getDeletedAt() != null ? r.getDeletedAt() : r.getCreatedAt();
+        Long daysRemaining = null;
+        LocalDate scheduledDeleteDate = null;
+
+        if ("Deleted".equals(stage) && retentionDays > 0 && effectiveDeletedAt != null) {
+            OffsetDateTime scheduledAt = effectiveDeletedAt.plusDays(retentionDays);
+            long secondsLeft = Duration.between(now, scheduledAt).getSeconds();
+            daysRemaining = secondsLeft <= 0 ? 0L : (long) Math.ceil(secondsLeft / 86400.0);
+            scheduledDeleteDate = scheduledAt.toLocalDate();
+        }
+
+        int canonicalPermissionCount = r.getPermissions() == null ? 0
+                : (int) r.getPermissions().stream()
+                .filter(p -> PermissionCatalog.isCanonical(p.getModuleName(), p.getActionName()))
+                .count();
+
+        return ArchivedRoleItemResponse.builder()
+                .roleId(r.getRoleId())
+                .roleName(r.getRoleName())
+                .description(r.getDescription())
+                .permissionCount(canonicalPermissionCount)
+                .status("Deleted".equals(stage) ? "Deleted" : "Archived")
+                .createdAt(r.getCreatedAt())
                 .deletedAt("Deleted".equals(stage) ? effectiveDeletedAt : null)
                 .daysRemaining(daysRemaining)
                 .scheduledDeleteDate(scheduledDeleteDate)

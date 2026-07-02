@@ -6,8 +6,10 @@ import com.jonbrix.inventory.archive.dto.ArchivedInventoryItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedMechanicItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedOrderItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedProductItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedRoleItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedSupplierItemResponse;
 import com.jonbrix.inventory.archive.dto.ArchivedSupplierReturnItemResponse;
+import com.jonbrix.inventory.archive.dto.ArchivedUserItemResponse;
 import com.jonbrix.inventory.archive.dto.UpdateArchiveRetentionRequest;
 import com.jonbrix.inventory.archive.service.ArchiveService;
 import com.jonbrix.inventory.shared.dto.ApiResponse;
@@ -402,5 +404,109 @@ public class ArchiveController {
         String actor = authentication != null ? authentication.getName() : null;
         archiveService.permanentDeleteMechanic(mechanicId, actor);
         return ResponseEntity.ok(ApiResponse.okMessage("Mechanic permanently deleted"));
+    }
+
+    @GetMapping("/users")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedUserItemResponse>>> listArchivedUsers(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedUsers(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/users/{userId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreUser(
+            @PathVariable Long userId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreUser(userId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("User restored successfully"));
+    }
+
+    @PutMapping("/users/{userId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveUserToTrash(
+            @PathVariable Long userId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveUserToTrash(userId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("User moved to Deleted Folder"));
+    }
+
+    @PutMapping("/users/{userId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveUserToArchive(
+            @PathVariable Long userId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveUserToArchive(userId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("User moved to Archive"));
+    }
+
+    @DeleteMapping("/users/{userId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteUser(
+            @PathVariable Long userId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteUser(userId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("User permanently deleted"));
+    }
+
+    @GetMapping("/roles")
+    public ResponseEntity<ApiResponse<PagedResponse<ArchivedRoleItemResponse>>> listArchivedRoles(
+            @RequestParam(defaultValue = "Archived") String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String search
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                archiveService.listArchivedRoles(stage, page, size, search)
+        ));
+    }
+
+    @PutMapping("/roles/{roleId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreRole(
+            @PathVariable Long roleId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreRole(roleId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Role restored successfully"));
+    }
+
+    @PutMapping("/roles/{roleId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveRoleToTrash(
+            @PathVariable Long roleId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveRoleToTrash(roleId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Role moved to Deleted Folder"));
+    }
+
+    @PutMapping("/roles/{roleId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveRoleToArchive(
+            @PathVariable Long roleId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveRoleToArchive(roleId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Role moved to Archive"));
+    }
+
+    @DeleteMapping("/roles/{roleId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteRole(
+            @PathVariable Long roleId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteRole(roleId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Role permanently deleted"));
     }
 }

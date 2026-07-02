@@ -25,6 +25,25 @@ public interface RoleRepository extends JpaRepository<Role, Long> {
     @Query("""
             SELECT DISTINCT r FROM Role r
             LEFT JOIN FETCH r.permissions
+            WHERE r.isActive = false
+              AND r.deletedAt IS NULL
+              AND r.purgedAt IS NULL
+            ORDER BY r.roleId DESC
+            """)
+    List<Role> findAllArchivedWithPermissions();
+
+    @Query("""
+            SELECT DISTINCT r FROM Role r
+            LEFT JOIN FETCH r.permissions
+            WHERE r.deletedAt IS NOT NULL
+              AND r.purgedAt IS NULL
+            ORDER BY r.deletedAt DESC
+            """)
+    List<Role> findAllDeletedWithPermissions();
+
+    @Query("""
+            SELECT DISTINCT r FROM Role r
+            LEFT JOIN FETCH r.permissions
             WHERE r.roleId = :roleId
             """)
     Optional<Role> findByIdWithPermissions(@Param("roleId") Long roleId);
@@ -32,7 +51,16 @@ public interface RoleRepository extends JpaRepository<Role, Long> {
     @Query("""
             SELECT DISTINCT r FROM Role r
             LEFT JOIN FETCH r.permissions
+            WHERE r.roleId = :roleId
+              AND r.purgedAt IS NULL
+            """)
+    Optional<Role> findByIdNotPurgedWithPermissions(@Param("roleId") Long roleId);
+
+    @Query("""
+            SELECT DISTINCT r FROM Role r
+            LEFT JOIN FETCH r.permissions
             WHERE LOWER(TRIM(r.roleName)) = LOWER(TRIM(:roleName))
+              AND r.purgedAt IS NULL
             """)
     Optional<Role> findByRoleNameIgnoreCaseWithPermissions(@Param("roleName") String roleName);
 }
