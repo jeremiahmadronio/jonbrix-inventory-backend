@@ -169,21 +169,28 @@ public class AuthService {
         if (!Boolean.TRUE.equals(user.getIsActive())) {
             throw new ForbiddenException("This account is inactive");
         }
+        if (Boolean.TRUE.equals(user.getIsLocked())) {
+            throw new ForbiddenException("This account is locked. Please contact your administrator.");
+        }
 
-        if (user.getPasswordHash() == null
-                || !passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
-            throw new BadRequestException("Current password is incorrect.");
+        boolean isFirstLoginChange = Boolean.TRUE.equals(user.getMustChangePassword());
+        if (!isFirstLoginChange) {
+            if (request.getCurrentPassword() == null
+                    || request.getCurrentPassword().isBlank()
+                    || user.getPasswordHash() == null
+                    || !passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+                throw new BadRequestException("Current password is incorrect.");
+            }
         }
 
         String newPassword = request.getNewPassword();
-        if (newPassword == null || newPassword.length() < 8) {
-            throw new BadRequestException("New password must be at least 8 characters.");
-        }
+        validateStrongPassword(newPassword);
+
         if (!newPassword.equals(request.getConfirmPassword())) {
             throw new BadRequestException("New password and confirmation do not match.");
         }
-        if (passwordEncoder.matches(newPassword, user.getPasswordHash())) {
-            throw new BadRequestException("New password must be different from your current password.");
+        if (user.getPasswordHash() != null && passwordEncoder.matches(newPassword, user.getPasswordHash())) {
+            throw new BadRequestException("New password must be different from your temporary password.");
         }
 
         user.setPasswordHash(passwordEncoder.encode(newPassword));
@@ -197,6 +204,21 @@ public class AuthService {
         );
 
         return toAuthUserResponse(saved, isRootAdmin(saved));
+    }
+
+    private void validateStrongPassword(String password) {
+        if (password == null || password.length() < 8) {
+            throw new BadRequestException("Password must be at least 8 characters.");
+        }
+        boolean hasUpper = password.chars().anyMatch(Character::isUpperCase);
+        boolean hasLower = password.chars().anyMatch(Character::isLowerCase);
+        boolean hasDigit = password.chars().anyMatch(Character::isDigit);
+        boolean hasSpecial = password.chars().anyMatch(ch -> !Character.isLetterOrDigit(ch));
+        if (!hasUpper || !hasLower || !hasDigit || !hasSpecial) {
+            throw new BadRequestException(
+                    "Password must include uppercase, lowercase, number, and special character."
+            );
+        }
     }
 
     private Optional<User> findUserByIdentifier(String identifier) {
