@@ -1331,7 +1331,7 @@ public class ArchiveService {
         String query = search == null ? "" : search.trim().toLowerCase();
         int retentionDays = readRetentionDays();
 
-        Specification<Mechanic> spec = (root, cq, cb) -> {
+        Specification<Mechanic> mechSpec = (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.isNull(root.get("purgedAt")));
 
@@ -1353,27 +1353,174 @@ public class ArchiveService {
             return cb.and(predicates.toArray(Predicate[]::new));
         };
 
-        Sort sort = "Deleted".equals(normalizedStage)
-                ? Sort.by(Sort.Order.desc("deletedAt"), Sort.Order.asc("fullName"))
-                : Sort.by(Sort.Order.asc("fullName"));
+        Specification<Product> serviceSpec = (root, cq, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.isTrue(root.get("isService")));
+            predicates.add(cb.isNull(root.get("purgedAt")));
 
-        Page<Mechanic> result = mechanicRepository.findAll(
-                spec,
-                PageRequest.of(safePage - 1, safeSize, sort)
-        );
+            if ("Archived".equals(normalizedStage)) {
+                predicates.add(cb.equal(root.get("status"), "Archived"));
+                predicates.add(cb.isNull(root.get("deletedAt")));
+            } else {
+                predicates.add(cb.or(
+                        cb.isNotNull(root.get("deletedAt")),
+                        cb.equal(root.get("status"), "Deleted")
+                ));
+            }
+
+            if (!query.isEmpty()) {
+                String pattern = "%" + query + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("productName")), pattern),
+                        cb.like(cb.lower(root.get("sku")), pattern)
+                ));
+            }
+
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
 
         OffsetDateTime now = OffsetDateTime.now();
-        List<ArchivedMechanicItemResponse> items = result.getContent().stream()
-                .map(m -> toArchivedMechanicResponse(m, normalizedStage, retentionDays, now))
-                .toList();
+        List<ArchivedMechanicItemResponse> combined = new ArrayList<>();
+        for (Mechanic m : mechanicRepository.findAll(mechSpec)) {
+            combined.add(toArchivedMechanicResponse(m, normalizedStage, retentionDays, now));
+        }
+        for (Product s : productRepository.findAll(serviceSpec)) {
+            combined.add(toArchivedServiceCatalogResponse(s, normalizedStage, retentionDays, now));
+        }
+
+        if ("Deleted".equals(normalizedStage)) {
+            combined.sort((a, b) -> {
+                OffsetDateTime da = a.getDeletedAt();
+                OffsetDateTime db = b.getDeletedAt();
+                if (da != null && db != null) {
+                    int cmp = db.compareTo(da);
+                    if (cmp != 0) return cmp;
+                } else if (da != null) {
+                    return -1;
+                } else if (db != null) {
+                    return 1;
+                }
+                return String.CASE_INSENSITIVE_ORDER.compare(
+                        a.getFullName() == null ? "" : a.getFullName(),
+                        b.getFullName() == null ? "" : b.getFullName()
+                );
+            });
+        } else {
+            combined.sort((a, b) -> String.CASE_INSENSITIVE_ORDER.compare(
+                    a.getFullName() == null ? "" : a.getFullName(),
+                    b.getFullName() == null ? "" : b.getFullName()
+            ));
+        }
+
+        long totalItems = combined.size();
+        int totalPages = Math.max(1, (int) Math.ceil((double) totalItems / safeSize));
+        int fromIndex = Math.min((safePage - 1) * safeSize, combined.size());
+        int toIndex = Math.min(fromIndex + safeSize, combined.size());
 
         return PagedResponse.<ArchivedMechanicItemResponse>builder()
-                .items(items)
+                .items(combined.subList(fromIndex, toIndex))
                 .page(safePage)
                 .size(safeSize)
-                .totalItems(result.getTotalElements())
-                .totalPages(Math.max(1, result.getTotalPages()))
+                .totalItems(totalItems)
+                .totalPages(totalPages)
                 .build();
+    }
+
+    @Transactional
+    public void restoreServiceCatalogItem(Long serviceId, String actorUsername) {
+        Product service = productRepository.findById(serviceId)
+                .filter(p -> Boolean.TRUE.equals(p.getIsService()) && p.getPurgedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Archived or deleted service not found."));
+
+        if (!"Archived".equals(service.getStatus()) && !"Deleted".equals(service.getStatus())
+                && service.getDeletedAt() == null) {
+            throw new BadRequestException("Service is already active.");
+        }
+
+        service.setStatus("Active");
+        service.setDeletedAt(null);
+        productRepository.save(service);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("RESTORE_SERVICE")
+                .entityType("service")
+                .entityId(serviceId)
+                .details("Restored service to active catalog: " + service.getProductName())
+                .build());
+    }
+
+    @Transactional
+    public void moveServiceCatalogItemToTrash(Long serviceId, String actorUsername) {
+        Product service = productRepository.findById(serviceId)
+                .filter(p -> Boolean.TRUE.equals(p.getIsService()) && p.getPurgedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Archived service not found."));
+
+        if ("Deleted".equals(service.getStatus()) || service.getDeletedAt() != null) {
+            throw new BadRequestException("Service is already in the Deleted Folder.");
+        }
+
+        service.setStatus("Deleted");
+        service.setDeletedAt(OffsetDateTime.now());
+        productRepository.save(service);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("TRASH_SERVICE")
+                .entityType("service")
+                .entityId(serviceId)
+                .details("Moved service to Deleted Folder: " + service.getProductName())
+                .build());
+    }
+
+    @Transactional
+    public void moveServiceCatalogItemToArchive(Long serviceId, String actorUsername) {
+        Product service = productRepository.findById(serviceId)
+                .filter(p -> Boolean.TRUE.equals(p.getIsService()) && p.getPurgedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted service not found."));
+
+        if (!"Deleted".equals(service.getStatus()) && service.getDeletedAt() == null) {
+            throw new BadRequestException("Only services in the Deleted Folder can be moved to Archive.");
+        }
+
+        service.setStatus("Archived");
+        service.setDeletedAt(null);
+        productRepository.save(service);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("ARCHIVE_SERVICE")
+                .entityType("service")
+                .entityId(serviceId)
+                .details("Moved service from Deleted Folder to Archive: " + service.getProductName())
+                .build());
+    }
+
+    @Transactional
+    public void permanentDeleteServiceCatalogItem(Long serviceId, String actorUsername) {
+        Product service = productRepository.findById(serviceId)
+                .filter(p -> Boolean.TRUE.equals(p.getIsService()) && p.getPurgedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Deleted service not found."));
+
+        if (!"Deleted".equals(service.getStatus()) && service.getDeletedAt() == null) {
+            throw new BadRequestException("Only services in the Deleted Folder can be permanently deleted.");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        if (service.getDeletedAt() == null) {
+            service.setDeletedAt(now);
+        }
+        service.setStatus("Deleted");
+        service.setPurgedAt(now);
+        productRepository.save(service);
+
+        auditLogRepository.save(AuditLog.builder()
+                .user(resolveActor(actorUsername))
+                .action("PERMANENT_DELETE_SERVICE")
+                .entityType("service")
+                .entityId(serviceId)
+                .details("Permanently deleted service: " + service.getProductName())
+                .build());
     }
 
     @Transactional
@@ -1494,8 +1641,41 @@ public class ArchiveService {
                 .mechanicId(m.getMechanicId())
                 .mechanicCode(String.format("MECH-%04d", m.getMechanicId()))
                 .fullName(m.getFullName())
+                .itemType("Mechanic")
+                .defaultFee(null)
                 .earningsAdjustment(m.getEarningsAdjustment())
                 .status(m.getStatus())
+                .deletedAt("Deleted".equals(stage) ? effectiveDeletedAt : null)
+                .daysRemaining(daysRemaining)
+                .scheduledDeleteDate(scheduledDeleteDate)
+                .build();
+    }
+
+    private ArchivedMechanicItemResponse toArchivedServiceCatalogResponse(
+            Product s,
+            String stage,
+            int retentionDays,
+            OffsetDateTime now
+    ) {
+        OffsetDateTime effectiveDeletedAt = s.getDeletedAt() != null ? s.getDeletedAt() : s.getCreatedAt();
+        Long daysRemaining = null;
+        LocalDate scheduledDeleteDate = null;
+
+        if ("Deleted".equals(stage) && retentionDays > 0 && effectiveDeletedAt != null) {
+            OffsetDateTime scheduledAt = effectiveDeletedAt.plusDays(retentionDays);
+            long secondsLeft = Duration.between(now, scheduledAt).getSeconds();
+            daysRemaining = secondsLeft <= 0 ? 0L : (long) Math.ceil(secondsLeft / 86400.0);
+            scheduledDeleteDate = scheduledAt.toLocalDate();
+        }
+
+        return ArchivedMechanicItemResponse.builder()
+                .mechanicId(s.getProductId())
+                .mechanicCode(s.getSku())
+                .fullName(s.getProductName())
+                .itemType("Service")
+                .defaultFee(s.getPosPrice())
+                .earningsAdjustment(null)
+                .status("Deleted".equals(stage) ? "Deleted" : "Archived")
                 .deletedAt("Deleted".equals(stage) ? effectiveDeletedAt : null)
                 .daysRemaining(daysRemaining)
                 .scheduledDeleteDate(scheduledDeleteDate)

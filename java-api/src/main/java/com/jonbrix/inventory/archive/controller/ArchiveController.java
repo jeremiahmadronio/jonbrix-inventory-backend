@@ -406,6 +406,46 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Mechanic permanently deleted"));
     }
 
+    @PutMapping("/service-catalog/{serviceId}/restore")
+    public ResponseEntity<ApiResponse<Void>> restoreServiceCatalogItem(
+            @PathVariable Long serviceId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.restoreServiceCatalogItem(serviceId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Service restored successfully"));
+    }
+
+    @PutMapping("/service-catalog/{serviceId}/move-to-trash")
+    public ResponseEntity<ApiResponse<Void>> moveServiceCatalogItemToTrash(
+            @PathVariable Long serviceId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveServiceCatalogItemToTrash(serviceId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Service moved to Deleted Folder"));
+    }
+
+    @PutMapping("/service-catalog/{serviceId}/move-to-archive")
+    public ResponseEntity<ApiResponse<Void>> moveServiceCatalogItemToArchive(
+            @PathVariable Long serviceId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.moveServiceCatalogItemToArchive(serviceId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Service moved to Archive"));
+    }
+
+    @DeleteMapping("/service-catalog/{serviceId}/permanent")
+    public ResponseEntity<ApiResponse<Void>> permanentDeleteServiceCatalogItem(
+            @PathVariable Long serviceId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        archiveService.permanentDeleteServiceCatalogItem(serviceId, actor);
+        return ResponseEntity.ok(ApiResponse.okMessage("Service permanently deleted"));
+    }
+
     @GetMapping("/users")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedUserItemResponse>>> listArchivedUsers(
             @RequestParam(defaultValue = "Archived") String stage,

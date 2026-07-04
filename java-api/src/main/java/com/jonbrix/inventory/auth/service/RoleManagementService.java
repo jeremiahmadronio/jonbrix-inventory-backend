@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -200,6 +201,49 @@ public class RoleManagementService {
                 "ARCHIVE_ROLE",
                 role.getRoleId(),
                 "Archived role '" + role.getRoleName() + "'"
+        );
+    }
+
+    @Transactional
+    public void trashRole(Long roleId, String actorUsername) {
+        Role role = roleRepository.findByIdWithPermissions(roleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Role not found."));
+
+        if (ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName())) {
+            throw new ForbiddenException("Administrator role cannot be deleted.");
+        }
+        if (role.getDeletedAt() != null || role.getPurgedAt() != null) {
+            throw new BadRequestException("Role is already deleted.");
+        }
+
+        if (actorUsername != null && !actorUsername.isBlank()) {
+            userRepository.findActiveByUsernameIgnoreCase(actorUsername).ifPresent(actor -> {
+                if (actor.getRole() != null && role.getRoleId().equals(actor.getRole().getRoleId())) {
+                    throw new ForbiddenException("You cannot delete your own current role.");
+                }
+            });
+        }
+
+        long activeUsers = userRepository.findAllActiveWithRole().stream()
+                .filter(u -> u.getRole() != null && role.getRoleId().equals(u.getRole().getRoleId()))
+                .count();
+        if (activeUsers > 0) {
+            throw new BadRequestException(
+                    "Cannot delete role '" + role.getRoleName() + "' while "
+                            + activeUsers + (activeUsers == 1 ? " active user is" : " active users are")
+                            + " assigned to it."
+            );
+        }
+
+        role.setIsActive(false);
+        role.setDeletedAt(OffsetDateTime.now());
+        roleRepository.save(role);
+
+        recordAudit(
+                actorUsername,
+                "DELETE_ROLE",
+                role.getRoleId(),
+                "Moved role '" + role.getRoleName() + "' to Deleted Folder"
         );
     }
 

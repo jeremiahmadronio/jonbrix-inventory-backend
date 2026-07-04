@@ -64,4 +64,14 @@ public class RoleController {
         roleManagementService.archiveRole(roleId, actor);
         return ResponseEntity.ok(ApiResponse.ok("Role archived successfully", null));
     }
+
+    @DeleteMapping("/{roleId}")
+    public ResponseEntity<ApiResponse<Void>> trashRole(
+            @PathVariable Long roleId,
+            Authentication authentication
+    ) {
+        String actor = authentication != null ? authentication.getName() : null;
+        roleManagementService.trashRole(roleId, actor);
+        return ResponseEntity.ok(ApiResponse.ok("Role moved to Deleted Folder", null));
+    }
 }
