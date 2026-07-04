@@ -22,4 +22,6 @@ public class LoginRequest {
 
     @Builder.Default
     private boolean forceDisconnect = false;
+
+    private String totpCode;
 }

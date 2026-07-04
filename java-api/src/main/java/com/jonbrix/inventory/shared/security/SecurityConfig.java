@@ -43,7 +43,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/auth/me",
                                 "/api/auth/logout",
-                                "/api/auth/heartbeat"
+                                "/api/auth/heartbeat",
+                                "/api/auth/change-password"
                         ).authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/settings/system").permitAll()
                         .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()

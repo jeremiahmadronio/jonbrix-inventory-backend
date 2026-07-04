@@ -15,5 +15,6 @@ public class LoginResponse {
     private String sessionToken;
     private boolean mustChangePassword;
     private boolean totpEnabled;
+    private boolean requiresTotp;
     private AuthUserResponse user;
 }

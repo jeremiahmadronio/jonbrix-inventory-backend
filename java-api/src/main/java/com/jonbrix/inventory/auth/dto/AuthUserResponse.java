@@ -20,6 +20,7 @@ public class AuthUserResponse {
     private String fullName;
     private String employeeCode;
     private String email;
+    private String address;
     private String role;
     private String avatarUrl;
 
@@ -27,6 +28,7 @@ public class AuthUserResponse {
     private boolean isRootAdmin;
 
     private boolean mustChangePassword;
+    private boolean totpEnabled;
 
     private Map<String, List<String>> permissions;
 }

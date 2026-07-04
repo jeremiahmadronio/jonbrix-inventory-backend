@@ -8,6 +8,7 @@ import com.jonbrix.inventory.auth.model.Permission;
 import com.jonbrix.inventory.auth.model.PermissionCatalog;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
+import com.jonbrix.inventory.auth.service.mfa.TotpService;
 import com.jonbrix.inventory.shared.audit.model.AuditLog;
 import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
@@ -45,6 +46,7 @@ public class AuthService {
     private final AuditLogRepository auditLogRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final TotpService totpService;
 
     @Value("${app.auth.root-admin-username}")
     private String rootAdminUsername;
@@ -74,6 +76,26 @@ public class AuthService {
         }
 
         boolean rootAdmin = isRootAdmin(user);
+        boolean adminAccount = isAdminAccount(user, rootAdmin);
+
+        // Admin-only Two-Factor Authentication (TOTP) enforcement on login
+        if (adminAccount
+                && Boolean.TRUE.equals(user.getTotpEnabled())
+                && user.getTotpSecret() != null
+                && !user.getTotpSecret().isBlank()) {
+            String suppliedCode = request.getTotpCode();
+            if (suppliedCode == null || suppliedCode.isBlank()) {
+                return LoginResponse.builder()
+                        .requiresTotp(true)
+                        .totpEnabled(true)
+                        .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
+                        .build();
+            }
+            if (!totpService.verifyCode(user.getTotpSecret(), suppliedCode)) {
+                throw new UnauthorizedException("Invalid 6-digit authentication code.");
+            }
+        }
+
         OffsetDateTime now = OffsetDateTime.now();
         String normalizedDevice = normalizeDeviceInfo(deviceInfo);
 
@@ -115,6 +137,7 @@ public class AuthService {
                 .sessionToken(sessionToken)
                 .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
                 .totpEnabled(Boolean.TRUE.equals(user.getTotpEnabled()))
+                .requiresTotp(false)
                 .user(toAuthUserResponse(user, rootAdmin))
                 .build();
     }
@@ -273,13 +296,18 @@ public class AuthService {
         }
     }
 
-    private boolean isRootAdmin(User user) {
+    boolean isRootAdmin(User user) {
         if (user.getUsername() == null || rootAdminUsername == null || rootAdminUsername.isBlank()) {
             return false;
         }
         String uname = user.getUsername().trim().toLowerCase();
         String configuredRoot = rootAdminUsername.trim().toLowerCase();
         return uname.equals(configuredRoot);
+    }
+
+    boolean isAdminAccount(User user, boolean rootAdmin) {
+        return rootAdmin
+                || (user.getRole() != null && "Administrator".equalsIgnoreCase(user.getRole().getRoleName()));
     }
 
     private String normalizeDeviceInfo(String deviceInfo) {
@@ -297,9 +325,8 @@ public class AuthService {
         auditLogRepository.save(log);
     }
 
-    private AuthUserResponse toAuthUserResponse(User user, boolean rootAdmin) {
-        boolean isSystemAdmin = rootAdmin
-                || (user.getRole() != null && "Administrator".equalsIgnoreCase(user.getRole().getRoleName()));
+    AuthUserResponse toAuthUserResponse(User user, boolean rootAdmin) {
+        boolean isSystemAdmin = isAdminAccount(user, rootAdmin);
 
         Map<String, List<String>> permissionsMap;
         if (isSystemAdmin) {
@@ -324,10 +351,12 @@ public class AuthService {
                 .fullName(user.getFullName())
                 .employeeCode(user.getEmployeeCode())
                 .email(user.getEmail())
+                .address(user.getAddress())
                 .role(user.getRole() != null ? user.getRole().getRoleName() : null)
                 .avatarUrl(user.getAvatarUrl())
                 .isRootAdmin(rootAdmin)
                 .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
+                .totpEnabled(Boolean.TRUE.equals(user.getTotpEnabled()))
                 .permissions(permissionsMap)
                 .build();
     }

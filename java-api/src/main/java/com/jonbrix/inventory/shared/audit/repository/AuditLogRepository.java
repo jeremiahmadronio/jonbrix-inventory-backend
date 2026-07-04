@@ -26,6 +26,13 @@ public interface AuditLogRepository
 
     @Query("""
             SELECT a FROM AuditLog a
+            WHERE a.user.userId = :userId
+            ORDER BY a.createdAt DESC, a.logId DESC
+            """)
+    List<AuditLog> findRecentByUserId(@Param("userId") Long userId, Pageable pageable);
+
+    @Query("""
+            SELECT a FROM AuditLog a
             LEFT JOIN FETCH a.user u
             LEFT JOIN FETCH u.role
             WHERE a.logId = :logId
