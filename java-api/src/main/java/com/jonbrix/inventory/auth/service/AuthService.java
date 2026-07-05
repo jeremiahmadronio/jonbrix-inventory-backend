@@ -16,6 +16,7 @@ import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
 import com.jonbrix.inventory.shared.exception.UnauthorizedException;
 import com.jonbrix.inventory.shared.security.JwtService;
+import com.jonbrix.inventory.shared.settings.service.SystemSettingsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -47,6 +48,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final TotpService totpService;
+    private final SystemSettingsService systemSettingsService;
 
     @Value("${app.auth.root-admin-username}")
     private String rootAdminUsername;
@@ -99,8 +101,9 @@ public class AuthService {
         OffsetDateTime now = OffsetDateTime.now();
         String normalizedDevice = normalizeDeviceInfo(deviceInfo);
 
-        // Single active session enforcement (matches InvenSight reference behavior)
+        // Single active session enforcement (configurable via System Settings)
         if (!rootAdmin
+                && systemSettingsService.isSingleSessionEnabled()
                 && !request.isForceDisconnect()
                 && user.getCurrentSessionToken() != null
                 && !user.getCurrentSessionToken().isBlank()
@@ -207,7 +210,11 @@ public class AuthService {
         }
 
         String newPassword = request.getNewPassword();
-        validateStrongPassword(newPassword);
+        if (systemSettingsService.isStrongPasswordEnforced()) {
+            validateStrongPassword(newPassword);
+        } else if (newPassword == null || newPassword.length() < 6) {
+            throw new BadRequestException("Password must be at least 6 characters.");
+        }
 
         if (!newPassword.equals(request.getConfirmPassword())) {
             throw new BadRequestException("New password and confirmation do not match.");
