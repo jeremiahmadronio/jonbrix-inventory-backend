@@ -1,0 +1,134 @@
+"""FastAPI microservice for Jonbrix Prophet Sales Forecasting & Stock Prediction."""
+
+from __future__ import annotations
+
+import logging
+import os
+
+import psycopg2.extras
+from fastapi import FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
+
+from database import get_connection, verify_database_connection
+from models import (
+    AnalyticsModelStatusGroupResponse,
+    AnalyticsRetrainResponse,
+    SalesForecastResponse,
+    StockPredictionResponse,
+)
+from services.analytics_cache import (
+    ensure_cache_rows,
+    fetch_model_status,
+    fetch_status_group,
+    load_cached_sales_forecast,
+    load_cached_stock_prediction,
+    mark_cache_stale,
+    run_retrain_all,
+)
+from services.analytics_engine import assemble_sales_forecast, assemble_stock_prediction
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("jonbrix.forecasting.main")
+
+app = FastAPI(
+    title="Jonbrix Prophet Forecasting Service",
+    version="1.0.0",
+)
+
+allowed_origins_env = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
+allowed_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup():
+    try:
+        verify_database_connection()
+    except Exception as e:
+        log.warning("Database check at startup failed: %s", e)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "jonbrix-python-forecasting"}
+
+
+@app.get("/api/forecasting/sales", response_model=SalesForecastResponse)
+def get_sales_forecast(
+    days: int = Query(90, ge=7, le=365),
+    use_cache: bool = Query(True),
+) -> SalesForecastResponse:
+    conn = get_connection()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            ensure_cache_rows(cur)
+            if use_cache:
+                cached = load_cached_sales_forecast(cur, days)
+                if cached is not None:
+                    return cached
+            resp = assemble_sales_forecast(cur, days)
+            conn.commit()
+            return resp.model_copy(
+                update={"model_status": fetch_model_status(cur, "forecast_30d")}
+            )
+    finally:
+        conn.close()
+
+
+@app.get("/api/forecasting/stock-prediction", response_model=StockPredictionResponse)
+def get_stock_prediction(use_cache: bool = Query(True)) -> StockPredictionResponse:
+    conn = get_connection()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            ensure_cache_rows(cur)
+            if use_cache:
+                cached = load_cached_stock_prediction(cur)
+                if cached is not None:
+                    return cached
+            resp = assemble_stock_prediction(cur)
+            conn.commit()
+            return resp.model_copy(
+                update={"model_status": fetch_model_status(cur, "stock_prediction")}
+            )
+    finally:
+        conn.close()
+
+
+@app.get("/api/forecasting/model-status", response_model=AnalyticsModelStatusGroupResponse)
+def get_model_status() -> AnalyticsModelStatusGroupResponse:
+    conn = get_connection()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            return fetch_status_group(cur)
+    finally:
+        conn.close()
+
+
+@app.post("/api/forecasting/retrain", response_model=AnalyticsRetrainResponse)
+def retrain_models() -> AnalyticsRetrainResponse:
+    ok, msg = run_retrain_all()
+    return AnalyticsRetrainResponse(ok=ok, message=msg)
+
+
+@app.post("/api/forecasting/clear-cache")
+def clear_cache():
+    mark_cache_stale()
+    return {"ok": True, "message": "Forecasting cache marked stale."}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.getenv("FORECASTING_PORT", "8001"))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)

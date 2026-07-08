@@ -13,5 +13,9 @@
 **/target/
 *.log
 
-#PHYTON
+#PYTHON
 *.pyc
+*.pyo
+**/__pycache__/
+**/.venv/
+.venv/
