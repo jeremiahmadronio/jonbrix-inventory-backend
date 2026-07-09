@@ -924,13 +924,15 @@ def assemble_stock_prediction(
             )
         )
 
-        if is_out or u == "High" or (days_out is not None and days_out < 14 and effective_daily > 0):
+        if (is_out or u == "High" or (days_out is not None and days_out < 14 and effective_daily > 0)) and (
+            is_out or rec > 0
+        ):
             critical.append(
                 CriticalStockItem(
                     product_id=pid,
                     product_name=name,
                     days_to_stockout=days_out or 0.0,
-                    recommended_order=max(rec, int(rl * 1.5), int(math.ceil(demand_14d))),
+                    recommended_order=rec,
                 )
             )
 
