@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
 
 import psycopg2.extras
 from fastapi import FastAPI, Query
@@ -17,6 +19,7 @@ from models import (
     StockPredictionResponse,
 )
 from services.analytics_cache import (
+    _save_model_result,
     ensure_cache_rows,
     fetch_model_status,
     fetch_status_group,
@@ -24,6 +27,7 @@ from services.analytics_cache import (
     load_cached_stock_prediction,
     mark_cache_stale,
     run_retrain_all,
+    slice_sales_forecast,
 )
 from services.analytics_engine import assemble_sales_forecast, assemble_stock_prediction
 
@@ -51,12 +55,26 @@ app.add_middleware(
 )
 
 
+def _prewarm_cache() -> None:
+    """Rebuild the analytics cache in the background so GETs are served instantly."""
+    try:
+        ok, msg = run_retrain_all()
+        if ok:
+            log.info("Startup pre-warm complete: %s", msg)
+        else:
+            log.warning("Startup pre-warm skipped: %s", msg)
+    except Exception as e:
+        log.warning("Startup pre-warm failed: %s", e)
+
+
 @app.on_event("startup")
 def on_startup():
     try:
         verify_database_connection()
     except Exception as e:
         log.warning("Database check at startup failed: %s", e)
+    # Warm the cache without blocking server startup.
+    threading.Thread(target=_prewarm_cache, name="forecast-prewarm", daemon=True).start()
 
 
 @app.get("/health")
@@ -77,9 +95,23 @@ def get_sales_forecast(
                 cached = load_cached_sales_forecast(cur, days)
                 if cached is not None:
                     return cached
-            resp = assemble_sales_forecast(cur, days)
+            # Assemble the full 365-day horizon so the stored payload matches the
+            # retrain format and can be sliced per range (30D/90D/180D/1Y) later.
+            t0 = time.perf_counter()
+            full_resp = assemble_sales_forecast(cur, 365)
+            duration_ms = int((time.perf_counter() - t0) * 1000)
+            # Write-through: persist so repeat requests within the TTL return instantly.
+            _save_model_result(
+                cur,
+                "forecast_30d",
+                full_resp.forecast_engine,
+                full_resp.model_dump(exclude={"model_status"}),
+                duration_ms,
+                f"Computed on demand with {full_resp.forecast_engine} "
+                f"({len(full_resp.series)} points)",
+            )
             conn.commit()
-            return resp.model_copy(
+            return slice_sales_forecast(full_resp, days).model_copy(
                 update={"model_status": fetch_model_status(cur, "forecast_30d")}
             )
     finally:
@@ -96,7 +128,18 @@ def get_stock_prediction(use_cache: bool = Query(True)) -> StockPredictionRespon
                 cached = load_cached_stock_prediction(cur)
                 if cached is not None:
                     return cached
+            t0 = time.perf_counter()
             resp = assemble_stock_prediction(cur)
+            duration_ms = int((time.perf_counter() - t0) * 1000)
+            # Write-through: persist so repeat requests within the TTL return instantly.
+            _save_model_result(
+                cur,
+                "stock_prediction",
+                resp.forecast_engine,
+                resp.model_dump(exclude={"model_status"}),
+                duration_ms,
+                f"Computed on demand ({len(resp.horizon_predictions)} active products)",
+            )
             conn.commit()
             return resp.model_copy(
                 update={"model_status": fetch_model_status(cur, "stock_prediction")}

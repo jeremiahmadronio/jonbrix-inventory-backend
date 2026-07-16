@@ -165,4 +165,55 @@ public class EmailService {
             log.error("Failed to send password reset email to {}: {}", toEmail, ex.getMessage(), ex);
         }
     }
+
+    @Async
+    public void sendPasswordResetCodeEmail(String toEmail, String fullName, String code) {
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(
+                    message,
+                    true,
+                    StandardCharsets.UTF_8.name()
+            );
+
+            helper.setFrom(new InternetAddress(mailUsername, fromName, StandardCharsets.UTF_8.name()));
+            helper.setTo(toEmail);
+            helper.setSubject("Your Jonbrix Inventory Password Reset Code");
+
+            String safeName = HtmlUtils.htmlEscape(fullName == null ? "" : fullName);
+            String safeCode = HtmlUtils.htmlEscape(code);
+
+            String text = "Your JONBRIX password reset code is " + code
+                    + ". It expires in 10 minutes. If you did not request this, ignore this email.";
+
+            String html = """
+                    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #18181b;">
+                      <div style="border: 1px solid #e4e4e7; border-radius: 12px; overflow: hidden; background: #ffffff;">
+                        <div style="background: #09090b; padding: 20px 24px; color: #ffffff;">
+                          <h2 style="margin: 0; font-size: 18px; letter-spacing: 0.08em;">JONBRIX</h2>
+                          <p style="margin: 4px 0 0; font-size: 12px; color: #a1a1aa;">Motorcycle Parts &amp; Accessories — Sales &amp; Inventory System</p>
+                        </div>
+                        <div style="padding: 24px;">
+                          <p style="margin: 0 0 12px; font-size: 14px;">Hello <strong>%s</strong>,</p>
+                          <p style="margin: 0 0 18px; font-size: 14px; color: #52525b; line-height: 1.5;">
+                            Use the verification code below to reset your password. It expires in 10 minutes.
+                          </p>
+                          <div style="margin-bottom: 18px; padding: 16px; border: 1px solid #e4e4e7; border-radius: 10px; background: #fafafa; text-align: center;">
+                            <span style="font-family: monospace; font-size: 30px; font-weight: 700; letter-spacing: 0.35em; color: #18181b;">%s</span>
+                          </div>
+                          <p style="margin: 0; font-size: 13px; color: #52525b; line-height: 1.5;">
+                            If you did not request this, you can safely ignore this email.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    """.formatted(safeName, safeCode);
+
+            helper.setText(text, html);
+            mailSender.send(message);
+            log.info("Sent password reset code email to {}", toEmail);
+        } catch (Exception ex) {
+            log.error("Failed to send password reset code email to {}: {}", toEmail, ex.getMessage(), ex);
+        }
+    }
 }

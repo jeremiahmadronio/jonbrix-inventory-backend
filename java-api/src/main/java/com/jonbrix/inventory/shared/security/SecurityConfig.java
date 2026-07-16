@@ -46,6 +46,11 @@ public class SecurityConfig {
                                 "/api/auth/heartbeat",
                                 "/api/auth/change-password"
                         ).authenticated()
+                        .requestMatchers(
+                                "/api/auth/forgot-password",
+                                "/api/auth/verify-reset-code",
+                                "/api/auth/reset-password"
+                        ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/settings/system").permitAll()
                         .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
                         .requestMatchers(

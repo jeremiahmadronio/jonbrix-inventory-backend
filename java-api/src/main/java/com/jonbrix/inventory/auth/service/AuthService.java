@@ -236,7 +236,7 @@ public class AuthService {
         return toAuthUserResponse(saved, isRootAdmin(saved));
     }
 
-    private void validateStrongPassword(String password) {
+    static void validateStrongPassword(String password) {
         if (password == null || password.length() < 8) {
             throw new BadRequestException("Password must be at least 8 characters.");
         }

@@ -111,6 +111,14 @@ def _save_model_result(cur, model_key: str, engine: str, payload_dict: dict, dur
     )
 
 
+def slice_sales_forecast(resp: SalesForecastResponse, days: int) -> SalesForecastResponse:
+    """Trim the historical portion of a forecast to `days`, keeping the future horizon."""
+    hist = [p for p in resp.series if p.event_icon != "ai_predicted"]
+    fut = [p for p in resp.series if p.event_icon == "ai_predicted"]
+    view_hist = hist[-days:] if days < len(hist) else hist
+    return resp.model_copy(update={"series": view_hist + fut})
+
+
 def load_cached_sales_forecast(cur, days: int) -> Optional[SalesForecastResponse]:
     cur.execute(
         """
@@ -126,14 +134,8 @@ def load_cached_sales_forecast(cur, days: int) -> Optional[SalesForecastResponse
     if not isinstance(payload, dict) or not payload.get("series"):
         return None
 
-    resp = SalesForecastResponse.model_validate(payload)
-    # Slice historical series to match requested days while keeping 30 future days
-    hist = [p for p in resp.series if p.event_icon != "ai_predicted"]
-    fut = [p for p in resp.series if p.event_icon == "ai_predicted"]
-    view_hist = hist[-days:] if days < len(hist) else hist
-    return resp.model_copy(
+    return slice_sales_forecast(SalesForecastResponse.model_validate(payload), days).model_copy(
         update={
-            "series": view_hist + fut,
             "served_from_cache": True,
             "model_status": fetch_model_status(cur, "forecast_30d"),
         }
