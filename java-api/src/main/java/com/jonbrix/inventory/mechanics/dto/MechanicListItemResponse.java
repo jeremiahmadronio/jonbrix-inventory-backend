@@ -20,5 +20,7 @@ public class MechanicListItemResponse {
     private BigDecimal storeShare;
     private BigDecimal adjustment;
     private BigDecimal totalEarnings;
+    private BigDecimal totalPaidOut;
+    private BigDecimal remainingBalance;
     private String status;
 }

@@ -1,6 +1,9 @@
 package com.jonbrix.inventory.mechanics.controller;
 
 import com.jonbrix.inventory.mechanics.dto.MechanicListItemResponse;
+import com.jonbrix.inventory.mechanics.dto.MechanicPayoutHistoryResponse;
+import com.jonbrix.inventory.mechanics.dto.MechanicPayoutRequest;
+import com.jonbrix.inventory.mechanics.dto.MechanicPayoutResponse;
 import com.jonbrix.inventory.mechanics.dto.MechanicRequest;
 import com.jonbrix.inventory.mechanics.dto.MechanicSummaryResponse;
 import com.jonbrix.inventory.mechanics.dto.ServiceSplitRequest;
@@ -78,6 +81,25 @@ public class MechanicController {
         String actor = authentication == null ? null : authentication.getName();
         mechanicService.trashMechanic(mechanicId, actor);
         return ResponseEntity.ok(ApiResponse.ok("Mechanic moved to trash.", null));
+    }
+
+    @GetMapping("/{mechanicId}/payouts")
+    public ResponseEntity<ApiResponse<MechanicPayoutHistoryResponse>> getPayoutHistory(
+            @PathVariable Long mechanicId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(mechanicService.getPayoutHistory(mechanicId)));
+    }
+
+    @PostMapping("/{mechanicId}/payouts")
+    public ResponseEntity<ApiResponse<MechanicPayoutResponse>> recordPayout(
+            @PathVariable Long mechanicId,
+            @Valid @RequestBody MechanicPayoutRequest request,
+            Authentication authentication
+    ) {
+        String actor = authentication == null ? null : authentication.getName();
+        MechanicPayoutResponse created = mechanicService.recordPayout(mechanicId, request, actor);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Payout recorded successfully.", created));
     }
 
     @PutMapping("/settings/split")

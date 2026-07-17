@@ -3,10 +3,15 @@ package com.jonbrix.inventory.mechanics.service;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.mechanics.dto.MechanicListItemResponse;
+import com.jonbrix.inventory.mechanics.dto.MechanicPayoutHistoryResponse;
+import com.jonbrix.inventory.mechanics.dto.MechanicPayoutRequest;
+import com.jonbrix.inventory.mechanics.dto.MechanicPayoutResponse;
 import com.jonbrix.inventory.mechanics.dto.MechanicRequest;
 import com.jonbrix.inventory.mechanics.dto.MechanicSummaryResponse;
 import com.jonbrix.inventory.mechanics.dto.ServiceSplitRequest;
 import com.jonbrix.inventory.mechanics.model.Mechanic;
+import com.jonbrix.inventory.mechanics.model.MechanicPayout;
+import com.jonbrix.inventory.mechanics.repository.MechanicPayoutRepository;
 import com.jonbrix.inventory.mechanics.repository.MechanicRepository;
 import com.jonbrix.inventory.sales.repository.SoldItemRepository;
 import com.jonbrix.inventory.shared.audit.model.AuditLog;
@@ -43,6 +48,7 @@ public class MechanicService {
     private static final BigDecimal HUNDRED = new BigDecimal("100");
 
     private final MechanicRepository mechanicRepository;
+    private final MechanicPayoutRepository mechanicPayoutRepository;
     private final SoldItemRepository soldItemRepository;
     private final SystemSettingRepository systemSettingRepository;
     private final UserRepository userRepository;
@@ -113,17 +119,21 @@ public class MechanicService {
         List<Mechanic> mechanics = result.getContent();
 
         Map<Long, BigDecimal> salesByMechanic = new HashMap<>();
+        Map<Long, BigDecimal> paidOutByMechanic = new HashMap<>();
         if (!mechanics.isEmpty()) {
             List<Long> ids = mechanics.stream().map(Mechanic::getMechanicId).toList();
             for (SoldItemRepository.MechanicSalesProjection row : soldItemRepository.sumSalesByMechanicIds(ids)) {
                 salesByMechanic.put(row.getMechanicId(), row.getTotalSales());
+            }
+            for (MechanicPayoutRepository.MechanicPayoutSumProjection row : mechanicPayoutRepository.sumAmountByMechanicIds(ids)) {
+                paidOutByMechanic.put(row.getMechanicId(), row.getTotalPaidOut());
             }
         }
 
         int mechanicSharePercent = resolveMechanicSharePercent();
         List<MechanicListItemResponse> items = mechanics.isEmpty()
                 ? Collections.emptyList()
-                : mechanics.stream().map(m -> toListItem(m, salesByMechanic, mechanicSharePercent)).toList();
+                : mechanics.stream().map(m -> toListItem(m, salesByMechanic, paidOutByMechanic, mechanicSharePercent)).toList();
 
         return PagedResponse.<MechanicListItemResponse>builder()
                 .items(items)
@@ -153,7 +163,7 @@ public class MechanicService {
         recordAudit(actorUsername, "CREATE", "Mechanic",
                 "Added mechanic '" + saved.getFullName() + "' (" + saved.getStatus() + ")");
 
-        return toListItem(saved, Collections.emptyMap(), resolveMechanicSharePercent());
+        return toListItem(saved, Collections.emptyMap(), Collections.emptyMap(), resolveMechanicSharePercent());
     }
 
     @Transactional
@@ -179,8 +189,12 @@ public class MechanicService {
         for (SoldItemRepository.MechanicSalesProjection row : soldItemRepository.sumSalesByMechanicIds(List.of(mechanicId))) {
             salesByMechanic.put(row.getMechanicId(), row.getTotalSales());
         }
+        Map<Long, BigDecimal> paidOutByMechanic = new HashMap<>();
+        for (MechanicPayoutRepository.MechanicPayoutSumProjection row : mechanicPayoutRepository.sumAmountByMechanicIds(List.of(mechanicId))) {
+            paidOutByMechanic.put(row.getMechanicId(), row.getTotalPaidOut());
+        }
 
-        return toListItem(saved, salesByMechanic, resolveMechanicSharePercent());
+        return toListItem(saved, salesByMechanic, paidOutByMechanic, resolveMechanicSharePercent());
     }
 
     @Transactional
@@ -226,9 +240,142 @@ public class MechanicService {
         return getSummary();
     }
 
+    @Transactional(readOnly = true)
+    public MechanicPayoutHistoryResponse getPayoutHistory(Long mechanicId) {
+        Mechanic mechanic = mechanicRepository.findActiveById(mechanicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic not found."));
+
+        BigDecimal totalEarnings = computeMechanicTotalEarnings(mechanic);
+        BigDecimal totalPaidOut = mechanicPayoutRepository.sumAmountByMechanicId(mechanicId);
+        if (totalPaidOut == null) {
+            totalPaidOut = BigDecimal.ZERO;
+        }
+        totalPaidOut = totalPaidOut.setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal remainingBalance = totalEarnings.subtract(totalPaidOut)
+                .max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        List<MechanicPayoutResponse> payouts = mechanicPayoutRepository
+                .findByMechanicIdWithProcessor(mechanicId)
+                .stream()
+                .map(this::toPayoutResponse)
+                .toList();
+
+        return MechanicPayoutHistoryResponse.builder()
+                .mechanicId(mechanic.getMechanicId())
+                .mechanicName(mechanic.getFullName())
+                .totalEarnings(totalEarnings)
+                .totalPaidOut(totalPaidOut)
+                .remainingBalance(remainingBalance)
+                .payouts(payouts)
+                .build();
+    }
+
+    @Transactional
+    public MechanicPayoutResponse recordPayout(
+            Long mechanicId,
+            MechanicPayoutRequest request,
+            String actorUsername
+    ) {
+        Mechanic mechanic = mechanicRepository.findActiveById(mechanicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic not found."));
+
+        if (request.getAmount() == null) {
+            throw new BadRequestException("Payout amount is required.");
+        }
+        BigDecimal amount = request.getAmount().setScale(2, RoundingMode.HALF_UP);
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BadRequestException("Payout amount must be greater than 0.");
+        }
+
+        BigDecimal totalEarnings = computeMechanicTotalEarnings(mechanic);
+        BigDecimal totalPaidOut = mechanicPayoutRepository.sumAmountByMechanicId(mechanicId);
+        if (totalPaidOut == null) {
+            totalPaidOut = BigDecimal.ZERO;
+        }
+        totalPaidOut = totalPaidOut.setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal remainingBalance = totalEarnings.subtract(totalPaidOut)
+                .setScale(2, RoundingMode.HALF_UP);
+        if (remainingBalance.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BadRequestException("No remaining balance available for payout.");
+        }
+        if (amount.compareTo(remainingBalance) > 0) {
+            throw new BadRequestException(
+                    "Payout amount exceeds remaining balance of ₱" + remainingBalance.toPlainString() + "."
+            );
+        }
+
+        String normalizedNotes = "Commission payout";
+        if (request.getNotes() != null && !request.getNotes().trim().isEmpty()) {
+            normalizedNotes = request.getNotes().trim();
+            if (normalizedNotes.length() > 500) {
+                throw new BadRequestException("Notes must be at most 500 characters.");
+            }
+        }
+
+        User actor = actorUsername == null
+                ? null
+                : userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
+
+        MechanicPayout payout = MechanicPayout.builder()
+                .mechanic(mechanic)
+                .amount(amount)
+                .processedBy(actor)
+                .notes(normalizedNotes)
+                .build();
+
+        MechanicPayout saved = mechanicPayoutRepository.save(payout);
+        recordAudit(actorUsername, "CREATE", "MechanicPayout",
+                "Recorded payout of ₱" + amount.toPlainString()
+                        + " for mechanic '" + mechanic.getFullName() + "'"
+                        + (normalizedNotes != null ? " — " + normalizedNotes : ""));
+
+        return toPayoutResponse(saved);
+    }
+
+    private BigDecimal computeMechanicTotalEarnings(Mechanic mechanic) {
+        int mechanicSharePercent = resolveMechanicSharePercent();
+        BigDecimal totalSales = BigDecimal.ZERO;
+        for (SoldItemRepository.MechanicSalesProjection row :
+                soldItemRepository.sumSalesByMechanicIds(List.of(mechanic.getMechanicId()))) {
+            if (row.getTotalSales() != null) {
+                totalSales = row.getTotalSales();
+            }
+        }
+        totalSales = totalSales.setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal mechanicShare = totalSales
+                .multiply(BigDecimal.valueOf(mechanicSharePercent))
+                .divide(HUNDRED, 2, RoundingMode.HALF_UP);
+
+        BigDecimal adjustment = mechanic.getEarningsAdjustment() == null
+                ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                : mechanic.getEarningsAdjustment().setScale(2, RoundingMode.HALF_UP);
+
+        return mechanicShare.add(adjustment).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private MechanicPayoutResponse toPayoutResponse(MechanicPayout payout) {
+        String processedByName = payout.getProcessedBy() == null
+                ? "System"
+                : payout.getProcessedBy().getFullName();
+        return MechanicPayoutResponse.builder()
+                .payoutId(payout.getPayoutId())
+                .mechanicId(payout.getMechanic().getMechanicId())
+                .mechanicName(payout.getMechanic().getFullName())
+                .amount(payout.getAmount().setScale(2, RoundingMode.HALF_UP))
+                .notes(payout.getNotes())
+                .processedByName(processedByName)
+                .payoutDate(payout.getPayoutDate())
+                .build();
+    }
+
     private MechanicListItemResponse toListItem(
             Mechanic mechanic,
             Map<Long, BigDecimal> salesByMechanic,
+            Map<Long, BigDecimal> paidOutByMechanic,
             int mechanicSharePercent
     ) {
         BigDecimal totalSales = salesByMechanic
@@ -245,6 +392,12 @@ public class MechanicService {
                 : mechanic.getEarningsAdjustment().setScale(2, RoundingMode.HALF_UP);
 
         BigDecimal totalEarnings = mechanicShare.add(adjustment).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal totalPaidOut = paidOutByMechanic
+                .getOrDefault(mechanic.getMechanicId(), BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal remainingBalance = totalEarnings.subtract(totalPaidOut)
+                .max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
 
         return MechanicListItemResponse.builder()
                 .mechanicId(mechanic.getMechanicId())
@@ -254,6 +407,8 @@ public class MechanicService {
                 .storeShare(storeShare)
                 .adjustment(adjustment)
                 .totalEarnings(totalEarnings)
+                .totalPaidOut(totalPaidOut)
+                .remainingBalance(remainingBalance)
                 .status(mechanic.getStatus())
                 .build();
     }
