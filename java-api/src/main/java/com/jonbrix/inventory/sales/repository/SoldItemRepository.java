@@ -9,6 +9,10 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * Spring Data repository for {@link SoldItem}. Provides mechanic-scoped and
+ * store-wide service-sales aggregates over non-voided sales.
+ */
 @Repository
 public interface SoldItemRepository extends JpaRepository<SoldItem, Long> {
 

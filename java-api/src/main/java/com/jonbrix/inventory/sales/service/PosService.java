@@ -10,24 +10,19 @@ import com.jonbrix.inventory.inventory.repository.InventoryRepository;
 import com.jonbrix.inventory.inventory.repository.InventoryStockEventRepository;
 import com.jonbrix.inventory.mechanics.model.Mechanic;
 import com.jonbrix.inventory.mechanics.repository.MechanicRepository;
-import com.jonbrix.inventory.sales.dto.CashierShiftRowResponse;
-import com.jonbrix.inventory.sales.dto.CloseShiftRequest;
 import com.jonbrix.inventory.sales.dto.PosCatalogItemResponse;
 import com.jonbrix.inventory.sales.dto.PosCheckoutRequest;
 import com.jonbrix.inventory.sales.dto.PosCheckoutResponse;
-import com.jonbrix.inventory.sales.dto.StartShiftRequest;
 import com.jonbrix.inventory.sales.model.CashDrawerShift;
 import com.jonbrix.inventory.sales.model.Customer;
 import com.jonbrix.inventory.sales.model.Payment;
 import com.jonbrix.inventory.sales.model.PosTerminal;
 import com.jonbrix.inventory.sales.model.Sale;
 import com.jonbrix.inventory.sales.model.SoldItem;
-import com.jonbrix.inventory.sales.repository.CashDrawerShiftRepository;
 import com.jonbrix.inventory.sales.repository.CustomerRepository;
 import com.jonbrix.inventory.sales.repository.PosTerminalRepository;
 import com.jonbrix.inventory.sales.repository.SaleRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -37,12 +32,16 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Core point-of-sale operations: browsing the active catalog and mechanics, and
+ * completing a checkout (stock deduction, payment and receipt). Cash-drawer
+ * shift lifecycle is owned by {@link PosShiftService}.
+ */
 @Service
 @RequiredArgsConstructor
 public class PosService {
@@ -54,13 +53,14 @@ public class PosService {
     private final InventoryRepository inventoryRepository;
     private final InventoryStockEventRepository stockEventRepository;
     private final MechanicRepository mechanicRepository;
-    private final CashDrawerShiftRepository shiftRepository;
     private final SaleRepository saleRepository;
     private final CustomerRepository customerRepository;
     private final PosTerminalRepository terminalRepository;
     private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final PosShiftService posShiftService;
+    private final AuditRecorder auditRecorder;
 
+    /** Lists active catalog products (with current stock) for the POS grid. */
     @Transactional(readOnly = true)
     public List<PosCatalogItemResponse> getCatalog() {
         List<Product> products = productRepository.findAllActiveForPos();
@@ -97,6 +97,7 @@ public class PosService {
                 .toList();
     }
 
+    /** Lists active mechanics that can be attached to service line items. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> getActiveMechanics() {
         return mechanicRepository.findAllNonArchived().stream()
@@ -109,77 +110,11 @@ public class PosService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
-    public CashierShiftRowResponse getActiveShift(String username) {
-        User user = resolveUser(username);
-        if (user == null) {
-            return null;
-        }
-        return shiftRepository
-                .findFirstByUserUserIdAndStatusOrderByOpenedAtDesc(user.getUserId(), "Open")
-                .map(this::toShiftRow)
-                .orElse(null);
-    }
-
-    @Transactional
-    public CashierShiftRowResponse startShift(StartShiftRequest request, String username) {
-        User user = resolveUser(username);
-        if (user == null) {
-            throw new BadRequestException("Authenticated user not found.");
-        }
-
-        boolean hasOpen = shiftRepository
-                .findFirstByUserUserIdAndStatusOrderByOpenedAtDesc(user.getUserId(), "Open")
-                .isPresent();
-        if (hasOpen) {
-            throw new BadRequestException("You already have an active open shift.");
-        }
-
-        PosTerminal terminal = terminalRepository.findFirstByStatusOrderByTerminalIdAsc("Active").orElse(null);
-        BigDecimal startingCash = request.getStartingCash().setScale(2, RoundingMode.HALF_UP);
-        String notes = request.getShiftNotes() == null ? null : request.getShiftNotes().trim();
-
-        CashDrawerShift shift = CashDrawerShift.builder()
-                .user(user)
-                .posTerminal(terminal)
-                .startingCash(startingCash)
-                .cashSales(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
-                .shiftNotes(notes != null && !notes.isEmpty() ? notes : null)
-                .status("Open")
-                .build();
-
-        CashDrawerShift saved = shiftRepository.save(shift);
-        recordAudit(user, "CREATE", "CashDrawerShift",
-                "Started POS shift with starting cash ₱" + startingCash);
-
-        return toShiftRow(saved);
-    }
-
-    @Transactional
-    public CashierShiftRowResponse closeShift(Long shiftId, CloseShiftRequest request, String username) {
-        User user = resolveUser(username);
-        CashDrawerShift shift = shiftRepository.findById(shiftId)
-                .orElseThrow(() -> new ResourceNotFoundException("Cash drawer shift not found."));
-
-        if (!"Open".equalsIgnoreCase(shift.getStatus())) {
-            throw new BadRequestException("This shift is already closed.");
-        }
-
-        BigDecimal actualCount = request.getActualCount().setScale(2, RoundingMode.HALF_UP);
-        shift.setActualCount(actualCount);
-        if (request.getShiftNotes() != null && !request.getShiftNotes().trim().isEmpty()) {
-            shift.setShiftNotes(request.getShiftNotes().trim());
-        }
-        shift.setStatus("Closed");
-        shift.setClosedAt(OffsetDateTime.now());
-
-        CashDrawerShift saved = shiftRepository.save(shift);
-        recordAudit(user, "UPDATE", "CashDrawerShift",
-                "Closed POS shift #" + saved.getShiftId() + " with actual cash count ₱" + actualCount);
-
-        return toShiftRow(saved);
-    }
-
+    /**
+     * Completes a POS sale: validates the open shift and customer contact,
+     * deducts inventory for non-service lines, records the payment, attaches an
+     * invoice-coded stock event per item, and updates the drawer's cash sales.
+     */
     @Transactional
     public PosCheckoutResponse checkout(PosCheckoutRequest request, String username) {
         User cashier = resolveUser(username);
@@ -187,9 +122,7 @@ public class PosService {
             throw new BadRequestException("Authenticated cashier not found.");
         }
 
-        CashDrawerShift activeShift = shiftRepository
-                .findFirstByUserUserIdAndStatusOrderByOpenedAtDesc(cashier.getUserId(), "Open")
-                .orElseThrow(() -> new BadRequestException("Please start your shift before processing sales."));
+        CashDrawerShift activeShift = posShiftService.requireOpenShift(cashier.getUserId());
 
         String paymentMethod = normalizePaymentMethod(request.getPaymentMethod());
         PosTerminal terminal = terminalRepository.findFirstByStatusOrderByTerminalIdAsc("Active").orElse(null);
@@ -326,19 +259,17 @@ public class PosService {
 
         // Update active shift cashSales when payment is Cash
         if ("Cash".equalsIgnoreCase(paymentMethod)) {
-            BigDecimal prevCash = activeShift.getCashSales() == null ? BigDecimal.ZERO : activeShift.getCashSales();
-            activeShift.setCashSales(prevCash.add(grandTotal).setScale(2, RoundingMode.HALF_UP));
-            shiftRepository.save(activeShift);
+            posShiftService.addCashSales(activeShift, grandTotal);
         }
 
-        recordAudit(cashier, "CREATE", "Sale",
+        auditRecorder.record(cashier, "CREATE", "Sale", savedSale.getInvoiceId(),
                 "Completed POS sale " + invoiceCode + " (" + paymentMethod + ", ₱" + grandTotal + ")");
 
         return PosCheckoutResponse.builder()
                 .invoiceId(savedSale.getInvoiceId())
                 .invoiceCode(invoiceCode)
                 .createdAt(savedSale.getCreatedAt())
-                .customerName(customer != null ? customer.getFullName() : "Walk-in Customer")
+                .customerName(customer.getFullName())
                 .cashierName(cashier.getFullName())
                 .paymentMethod(paymentMethod)
                 .subtotal(subtotal.setScale(2, RoundingMode.HALF_UP))
@@ -347,27 +278,6 @@ public class PosService {
                 .amountTendered(amountTendered)
                 .changeAmount(changeAmount)
                 .items(receiptItems)
-                .build();
-    }
-
-    private CashierShiftRowResponse toShiftRow(CashDrawerShift shift) {
-        BigDecimal starting = shift.getStartingCash() == null ? BigDecimal.ZERO : shift.getStartingCash();
-        BigDecimal cashSales = shift.getCashSales() == null ? BigDecimal.ZERO : shift.getCashSales();
-        BigDecimal expected = starting.add(cashSales);
-
-        return CashierShiftRowResponse.builder()
-                .shiftId(shift.getShiftId())
-                .cashierName(shift.getUser() != null ? shift.getUser().getFullName() : "Cashier")
-                .startingCash(starting.setScale(2, RoundingMode.HALF_UP))
-                .cashSales(cashSales.setScale(2, RoundingMode.HALF_UP))
-                .totalExpected(expected.setScale(2, RoundingMode.HALF_UP))
-                .actualCount(shift.getActualCount() != null
-                        ? shift.getActualCount().setScale(2, RoundingMode.HALF_UP)
-                        : null)
-                .shiftNotes(shift.getShiftNotes())
-                .status(shift.getStatus())
-                .openedAt(shift.getOpenedAt())
-                .closedAt(shift.getClosedAt())
                 .build();
     }
 
@@ -387,14 +297,5 @@ public class PosService {
             return null;
         }
         return userRepository.findActiveByUsernameIgnoreCase(username).orElse(null);
-    }
-
-    private void recordAudit(User actor, String action, String entityType, String details) {
-        auditLogRepository.save(AuditLog.builder()
-                .user(actor)
-                .action(action)
-                .entityType(entityType)
-                .details(details)
-                .build());
     }
 }

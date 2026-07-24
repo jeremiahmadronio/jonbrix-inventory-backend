@@ -1,22 +1,17 @@
 package com.jonbrix.inventory.sales.service;
 
 import com.jonbrix.inventory.catalog.model.Product;
-import com.jonbrix.inventory.sales.dto.CashierShiftRowResponse;
-import com.jonbrix.inventory.sales.dto.CashierShiftSummaryResponse;
+import com.jonbrix.inventory.mechanics.service.MechanicShareSettings;
 import com.jonbrix.inventory.sales.dto.SaleDetailsResponse;
 import com.jonbrix.inventory.sales.dto.SaleRowResponse;
 import com.jonbrix.inventory.sales.dto.SalesPerformancePointResponse;
 import com.jonbrix.inventory.sales.dto.SalesSummaryResponse;
-import com.jonbrix.inventory.sales.model.CashDrawerShift;
 import com.jonbrix.inventory.sales.model.Payment;
 import com.jonbrix.inventory.sales.model.Sale;
 import com.jonbrix.inventory.sales.model.SoldItem;
-import com.jonbrix.inventory.sales.repository.CashDrawerShiftRepository;
 import com.jonbrix.inventory.sales.repository.SaleRepository;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
-import com.jonbrix.inventory.shared.settings.model.SystemSetting;
-import com.jonbrix.inventory.shared.settings.repository.SystemSettingRepository;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -29,9 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,24 +32,27 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+/**
+ * Read-only sales reporting: KPI summary, revenue/transaction performance series,
+ * the paginated sales listing and a single invoice's details. The mechanic/store
+ * revenue split is read from the shared {@link MechanicShareSettings}.
+ */
 @Service
 @RequiredArgsConstructor
 public class SalesManagementService {
 
-    private static final String COMMISSION_RATE_KEY = "mechanic_commission_rate";
-    private static final int DEFAULT_MECHANIC_SHARE_PERCENT = 80;
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private static final DateTimeFormatter MONTH_LABEL_FMT = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter DAY_LABEL_FMT = DateTimeFormatter.ofPattern("MMM dd", Locale.ENGLISH);
 
     private final SaleRepository saleRepository;
-    private final CashDrawerShiftRepository shiftRepository;
-    private final SystemSettingRepository systemSettingRepository;
+    private final MechanicShareSettings mechanicShareSettings;
 
+    /** Returns the sales KPI summary (revenue, profit, transaction and status counts). */
     @Transactional(readOnly = true)
     public SalesSummaryResponse getSalesSummary() {
         List<Sale> nonVoidedSales = saleRepository.findAllNonVoidedWithItems();
-        int storeSharePercent = 100 - resolveMechanicSharePercent();
+        int storeSharePercent = 100 - mechanicShareSettings.currentPercent();
 
         BigDecimal totalRevenue = BigDecimal.ZERO;
         BigDecimal totalProfit = BigDecimal.ZERO;
@@ -112,6 +108,7 @@ public class SalesManagementService {
                 .build();
     }
 
+    /** Returns the revenue/transaction series for the given range (month, semiannual or annual). */
     @Transactional(readOnly = true)
     public List<SalesPerformancePointResponse> getSalesPerformance(String range) {
         String normalized = range == null ? "semiannual" : range.trim().toLowerCase(Locale.ENGLISH);
@@ -183,6 +180,7 @@ public class SalesManagementService {
         return points;
     }
 
+    /** Lists sales with pagination and optional status/date/search filters. */
     @Transactional(readOnly = true)
     public PagedResponse<SaleRowResponse> listSales(
             int page,
@@ -237,6 +235,7 @@ public class SalesManagementService {
                 .build();
     }
 
+    /** Returns the full details of a single sales invoice. */
     @Transactional(readOnly = true)
     public SaleDetailsResponse getSaleDetails(Long invoiceId) {
         Sale sale = saleRepository.findByIdWithDetails(invoiceId)
@@ -301,67 +300,6 @@ public class SalesManagementService {
                 .build();
     }
 
-    @Transactional(readOnly = true)
-    public CashierShiftSummaryResponse getCashierShiftSummary() {
-        BigDecimal starting = shiftRepository.sumTotalStartingCash();
-        BigDecimal cashSales = shiftRepository.sumTotalCashSales();
-        if (starting == null) starting = BigDecimal.ZERO;
-        if (cashSales == null) cashSales = BigDecimal.ZERO;
-        BigDecimal expected = starting.add(cashSales);
-
-        return CashierShiftSummaryResponse.builder()
-                .totalStartingCash(starting.setScale(2, RoundingMode.HALF_UP))
-                .totalCashSales(cashSales.setScale(2, RoundingMode.HALF_UP))
-                .totalExpectedCash(expected.setScale(2, RoundingMode.HALF_UP))
-                .build();
-    }
-
-    @Transactional(readOnly = true)
-    public PagedResponse<CashierShiftRowResponse> listCashierShifts(
-            int page,
-            int size,
-            String status,
-            LocalDate fromDate,
-            LocalDate toDate
-    ) {
-        int safePage = Math.max(1, page);
-        int safeSize = Math.min(Math.max(1, size), 100);
-        String trimmedStatus = status == null ? "" : status.trim();
-
-        Specification<CashDrawerShift> spec = (root, cq, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (!trimmedStatus.isEmpty() && !"ALL".equalsIgnoreCase(trimmedStatus)) {
-                predicates.add(cb.equal(cb.lower(root.get("status")), trimmedStatus.toLowerCase(Locale.ENGLISH)));
-            }
-            if (fromDate != null) {
-                OffsetDateTime startOfDay = fromDate.atStartOfDay().atOffset(ZoneOffset.ofHours(8));
-                predicates.add(cb.greaterThanOrEqualTo(root.get("openedAt"), startOfDay));
-            }
-            if (toDate != null) {
-                OffsetDateTime endOfDay = toDate.plusDays(1).atStartOfDay().atOffset(ZoneOffset.ofHours(8));
-                predicates.add(cb.lessThan(root.get("openedAt"), endOfDay));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
-
-        PageRequest pageable = PageRequest.of(
-                safePage - 1,
-                safeSize,
-                Sort.by(Sort.Order.desc("openedAt"))
-        );
-
-        Page<CashDrawerShift> result = shiftRepository.findAll(spec, pageable);
-        List<CashierShiftRowResponse> rows = result.getContent().stream().map(this::toShiftRow).toList();
-
-        return PagedResponse.<CashierShiftRowResponse>builder()
-                .items(rows)
-                .page(safePage)
-                .size(safeSize)
-                .totalItems(result.getTotalElements())
-                .totalPages(Math.max(1, result.getTotalPages()))
-                .build();
-    }
-
     private SaleRowResponse toSaleRow(Sale sale) {
         int totalItems = sale.getItems().stream()
                 .mapToInt(item -> item.getQuantity() == null ? 0 : item.getQuantity())
@@ -388,27 +326,6 @@ public class SalesManagementService {
                 .build();
     }
 
-    private CashierShiftRowResponse toShiftRow(CashDrawerShift shift) {
-        BigDecimal starting = shift.getStartingCash() == null ? BigDecimal.ZERO : shift.getStartingCash();
-        BigDecimal cashSales = shift.getCashSales() == null ? BigDecimal.ZERO : shift.getCashSales();
-        BigDecimal expected = starting.add(cashSales);
-
-        return CashierShiftRowResponse.builder()
-                .shiftId(shift.getShiftId())
-                .cashierName(shift.getUser() != null ? shift.getUser().getFullName() : "Cashier")
-                .startingCash(starting.setScale(2, RoundingMode.HALF_UP))
-                .cashSales(cashSales.setScale(2, RoundingMode.HALF_UP))
-                .totalExpected(expected.setScale(2, RoundingMode.HALF_UP))
-                .actualCount(shift.getActualCount() != null
-                        ? shift.getActualCount().setScale(2, RoundingMode.HALF_UP)
-                        : null)
-                .shiftNotes(shift.getShiftNotes())
-                .status(shift.getStatus())
-                .openedAt(shift.getOpenedAt())
-                .closedAt(shift.getClosedAt())
-                .build();
-    }
-
     private BigDecimal computeSaleTotal(Sale sale) {
         BigDecimal subtotal = BigDecimal.ZERO;
         for (SoldItem item : sale.getItems()) {
@@ -417,20 +334,6 @@ public class SalesManagementService {
         BigDecimal tax = sale.getTaxAmount() == null ? BigDecimal.ZERO : sale.getTaxAmount();
         BigDecimal serviceCharge = sale.getServiceCharge() == null ? BigDecimal.ZERO : sale.getServiceCharge();
         return subtotal.add(tax).add(serviceCharge).setScale(2, RoundingMode.HALF_UP);
-    }
-
-    private int resolveMechanicSharePercent() {
-        return systemSettingRepository.findById(COMMISSION_RATE_KEY)
-                .map(SystemSetting::getSettingValue)
-                .map(val -> {
-                    try {
-                        int parsed = Integer.parseInt(val.trim());
-                        return Math.min(100, Math.max(0, parsed));
-                    } catch (NumberFormatException ex) {
-                        return DEFAULT_MECHANIC_SHARE_PERCENT;
-                    }
-                })
-                .orElse(DEFAULT_MECHANIC_SHARE_PERCENT);
     }
 
     private String formatInvoiceCode(Long invoiceId) {

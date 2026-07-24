@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RequiredArgsConstructor
-class MechanicShareSettings {
+public class MechanicShareSettings {
 
     static final String COMMISSION_RATE_KEY = "mechanic_commission_rate";
     private static final int DEFAULT_MECHANIC_SHARE_PERCENT = 80;
@@ -20,7 +20,7 @@ class MechanicShareSettings {
     private final SystemSettingRepository systemSettingRepository;
 
     /** Returns the mechanic share percentage, clamped to 0..100. */
-    int currentPercent() {
+    public int currentPercent() {
         return systemSettingRepository.findById(COMMISSION_RATE_KEY)
                 .map(SystemSetting::getSettingValue)
                 .map(val -> {

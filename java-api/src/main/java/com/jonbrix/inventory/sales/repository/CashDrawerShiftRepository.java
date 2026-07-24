@@ -9,6 +9,10 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link CashDrawerShift}. Provides summed drawer
+ * totals and a cashier's most recent shift lookup by status.
+ */
 @Repository
 public interface CashDrawerShiftRepository
         extends JpaRepository<CashDrawerShift, Long>, JpaSpecificationExecutor<CashDrawerShift> {

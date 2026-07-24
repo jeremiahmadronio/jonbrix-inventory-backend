@@ -6,6 +6,10 @@ import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link PosTerminal}. Provides a lookup for the
+ * first terminal in a given status.
+ */
 @Repository
 public interface PosTerminalRepository extends JpaRepository<PosTerminal, Long> {
 

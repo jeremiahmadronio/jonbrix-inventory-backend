@@ -6,6 +6,7 @@ import com.jonbrix.inventory.sales.dto.SaleDetailsResponse;
 import com.jonbrix.inventory.sales.dto.SaleRowResponse;
 import com.jonbrix.inventory.sales.dto.SalesPerformancePointResponse;
 import com.jonbrix.inventory.sales.dto.SalesSummaryResponse;
+import com.jonbrix.inventory.sales.service.CashierShiftQueryService;
 import com.jonbrix.inventory.sales.service.SalesManagementService;
 import com.jonbrix.inventory.shared.dto.ApiResponse;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
@@ -21,18 +22,26 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * REST endpoints for sales reporting: KPI summary, performance series, the sales
+ * listing/details, and cashier-shift reporting. Sales work is delegated to
+ * {@link SalesManagementService}; shift reporting to {@link CashierShiftQueryService}.
+ */
 @RestController
 @RequestMapping("/api/sales")
 @RequiredArgsConstructor
 public class SalesController {
 
     private final SalesManagementService salesManagementService;
+    private final CashierShiftQueryService cashierShiftQueryService;
 
+    /** Returns the sales KPI summary. */
     @GetMapping("/summary")
     public ResponseEntity<ApiResponse<SalesSummaryResponse>> getSummary() {
         return ResponseEntity.ok(ApiResponse.ok(salesManagementService.getSalesSummary()));
     }
 
+    /** Returns the revenue/transaction series for the given range. */
     @GetMapping("/performance")
     public ResponseEntity<ApiResponse<List<SalesPerformancePointResponse>>> getPerformance(
             @RequestParam(defaultValue = "semiannual") String range
@@ -40,6 +49,7 @@ public class SalesController {
         return ResponseEntity.ok(ApiResponse.ok(salesManagementService.getSalesPerformance(range)));
     }
 
+    /** Lists sales with pagination and optional filters. */
     @GetMapping
     public ResponseEntity<ApiResponse<PagedResponse<SaleRowResponse>>> listSales(
             @RequestParam(defaultValue = "1") int page,
@@ -54,6 +64,7 @@ public class SalesController {
         ));
     }
 
+    /** Returns the details of a single sales invoice. */
     @GetMapping("/{invoiceId}")
     public ResponseEntity<ApiResponse<SaleDetailsResponse>> getSaleDetails(
             @PathVariable Long invoiceId
@@ -61,11 +72,13 @@ public class SalesController {
         return ResponseEntity.ok(ApiResponse.ok(salesManagementService.getSaleDetails(invoiceId)));
     }
 
+    /** Returns the cashier-shift drawer totals summary. */
     @GetMapping("/shifts/summary")
     public ResponseEntity<ApiResponse<CashierShiftSummaryResponse>> getShiftSummary() {
-        return ResponseEntity.ok(ApiResponse.ok(salesManagementService.getCashierShiftSummary()));
+        return ResponseEntity.ok(ApiResponse.ok(cashierShiftQueryService.getCashierShiftSummary()));
     }
 
+    /** Lists cashier shifts with pagination and optional filters. */
     @GetMapping("/shifts")
     public ResponseEntity<ApiResponse<PagedResponse<CashierShiftRowResponse>>> listShifts(
             @RequestParam(defaultValue = "1") int page,
@@ -75,7 +88,7 @@ public class SalesController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                salesManagementService.listCashierShifts(page, size, status, fromDate, toDate)
+                cashierShiftQueryService.listCashierShifts(page, size, status, fromDate, toDate)
         ));
     }
 }
