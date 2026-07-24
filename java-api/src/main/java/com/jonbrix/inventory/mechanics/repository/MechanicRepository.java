@@ -10,6 +10,10 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link Mechanic}. Provides non-archived lookups,
+ * active counts, and name uniqueness checks excluding soft-deleted/archived rows.
+ */
 @Repository
 public interface MechanicRepository extends JpaRepository<Mechanic, Long>, JpaSpecificationExecutor<Mechanic> {
 

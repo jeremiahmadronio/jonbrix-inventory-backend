@@ -9,6 +9,11 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * Spring Data repository for {@link MechanicPayout}, providing payout history per
+ * mechanic (with the processing user eagerly fetched) and paid-out totals, both
+ * for a single mechanic and grouped across many.
+ */
 @Repository
 public interface MechanicPayoutRepository extends JpaRepository<MechanicPayout, Long> {
 

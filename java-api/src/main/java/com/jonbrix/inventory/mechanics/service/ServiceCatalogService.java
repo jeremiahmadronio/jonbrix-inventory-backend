@@ -1,15 +1,12 @@
 package com.jonbrix.inventory.mechanics.service;
 
-import com.jonbrix.inventory.auth.model.User;
-import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.model.Category;
 import com.jonbrix.inventory.catalog.model.Product;
 import com.jonbrix.inventory.catalog.repository.CategoryRepository;
 import com.jonbrix.inventory.catalog.repository.ProductRepository;
 import com.jonbrix.inventory.mechanics.dto.ServiceItemRequest;
 import com.jonbrix.inventory.mechanics.dto.ServiceItemResponse;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
@@ -30,6 +27,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * Manages the service catalog: the services offered by the shop, modelled as
+ * {@code isService} products under a dedicated "Services" category. Handles
+ * listing, create/update, archive/trash, and service SKU generation.
+ */
 @Service
 @RequiredArgsConstructor
 public class ServiceCatalogService {
@@ -39,9 +41,9 @@ public class ServiceCatalogService {
 
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
-    private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
 
+    /** Lists services with optional status/search filters. */
     @Transactional(readOnly = true)
     public PagedResponse<ServiceItemResponse> listServices(
             int page,
@@ -93,6 +95,7 @@ public class ServiceCatalogService {
                 .build();
     }
 
+    /** Creates a new service (an {@code isService} product) under the Services category. */
     @Transactional
     public ServiceItemResponse createService(ServiceItemRequest request, String actorUsername) {
         String name = normalizeName(request.getServiceName());
@@ -121,12 +124,13 @@ public class ServiceCatalogService {
                 .build();
 
         Product saved = productRepository.save(serviceProduct);
-        recordAudit(actorUsername, "CREATE", "Service",
+        auditRecorder.recordByActor(actorUsername, "CREATE", "Service", null,
                 "Added service '" + saved.getProductName() + "' (₱" + fee + ")");
 
         return toResponse(saved);
     }
 
+    /** Updates an existing service's name, default fee, and status. */
     @Transactional
     public ServiceItemResponse updateService(Long serviceId, ServiceItemRequest request, String actorUsername) {
         Product service = findActiveService(serviceId);
@@ -143,32 +147,35 @@ public class ServiceCatalogService {
         service.setStatus(status);
         Product saved = productRepository.save(service);
 
-        recordAudit(actorUsername, "UPDATE", "Service",
+        auditRecorder.recordByActor(actorUsername, "UPDATE", "Service", null,
                 "Updated service '" + saved.getProductName() + "' (₱" + fee + ", " + status + ")");
 
         return toResponse(saved);
     }
 
+    /** Moves a service to the Archived state. */
     @Transactional
     public void archiveService(Long serviceId, String actorUsername) {
         Product service = findActiveService(serviceId);
         service.setStatus("Archived");
         productRepository.save(service);
 
-        recordAudit(actorUsername, "ARCHIVE", "Service",
+        auditRecorder.recordByActor(actorUsername, "ARCHIVE", "Service", null,
                 "Archived service '" + service.getProductName() + "'");
     }
 
+    /** Moves a service to Trash (soft delete). */
     @Transactional
     public void trashService(Long serviceId, String actorUsername) {
         Product service = findActiveService(serviceId);
         service.setDeletedAt(OffsetDateTime.now());
         productRepository.save(service);
 
-        recordAudit(actorUsername, "DELETE", "Service",
+        auditRecorder.recordByActor(actorUsername, "DELETE", "Service", null,
                 "Moved service '" + service.getProductName() + "' to trash");
     }
 
+    /** Loads an active, non-archived service by id or throws. */
     private Product findActiveService(Long serviceId) {
         Product p = productRepository.findActiveByIdWithRelations(serviceId)
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found."));
@@ -178,6 +185,7 @@ public class ServiceCatalogService {
         return p;
     }
 
+    /** Checks whether another active service already uses the given name. */
     private boolean existsServiceWithName(String name, Long excludeId) {
         Specification<Product> spec = (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -194,6 +202,7 @@ public class ServiceCatalogService {
         return productRepository.count(spec) > 0;
     }
 
+    /** Generates a unique {@code SRV-} SKU derived from the service name. */
     private String generateServiceSku(String name) {
         String clean = name.replaceAll("[^A-Za-z0-9]", "").toUpperCase(Locale.ENGLISH);
         String prefix = clean.length() >= 4 ? clean.substring(0, 4) : (clean + "SERV").substring(0, 4);
@@ -207,6 +216,7 @@ public class ServiceCatalogService {
         return "SRV-" + System.currentTimeMillis();
     }
 
+    /** Maps a service product to its API response shape. */
     private ServiceItemResponse toResponse(Product p) {
         return ServiceItemResponse.builder()
                 .serviceId(p.getProductId())
@@ -220,6 +230,7 @@ public class ServiceCatalogService {
                 .build();
     }
 
+    /** Validates and trims a service name. */
     private String normalizeName(String raw) {
         if (raw == null || raw.trim().isEmpty()) {
             throw new BadRequestException("Service name is required.");
@@ -231,22 +242,11 @@ public class ServiceCatalogService {
         return trimmed;
     }
 
+    /** Normalises a status to Active/Inactive, defaulting to Active when blank. */
     private String normalizeStatus(String raw) {
         if (raw == null) return "Active";
         if ("Active".equalsIgnoreCase(raw.trim())) return "Active";
         if ("Inactive".equalsIgnoreCase(raw.trim())) return "Inactive";
         throw new BadRequestException("Status must be either Active or Inactive.");
-    }
-
-    private void recordAudit(String username, String action, String entityType, String details) {
-        User actor = username == null
-                ? null
-                : userRepository.findActiveByUsernameIgnoreCase(username).orElse(null);
-        auditLogRepository.save(AuditLog.builder()
-                .user(actor)
-                .action(action)
-                .entityType(entityType)
-                .details(details)
-                .build());
     }
 }

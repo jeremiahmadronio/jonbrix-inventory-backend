@@ -1,26 +1,17 @@
 package com.jonbrix.inventory.mechanics.service;
 
-import com.jonbrix.inventory.auth.model.User;
-import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.mechanics.dto.MechanicListItemResponse;
-import com.jonbrix.inventory.mechanics.dto.MechanicPayoutHistoryResponse;
-import com.jonbrix.inventory.mechanics.dto.MechanicPayoutRequest;
-import com.jonbrix.inventory.mechanics.dto.MechanicPayoutResponse;
 import com.jonbrix.inventory.mechanics.dto.MechanicRequest;
 import com.jonbrix.inventory.mechanics.dto.MechanicSummaryResponse;
 import com.jonbrix.inventory.mechanics.dto.ServiceSplitRequest;
 import com.jonbrix.inventory.mechanics.model.Mechanic;
-import com.jonbrix.inventory.mechanics.model.MechanicPayout;
 import com.jonbrix.inventory.mechanics.repository.MechanicPayoutRepository;
 import com.jonbrix.inventory.mechanics.repository.MechanicRepository;
 import com.jonbrix.inventory.sales.repository.SoldItemRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
-import com.jonbrix.inventory.shared.settings.model.SystemSetting;
-import com.jonbrix.inventory.shared.settings.repository.SystemSettingRepository;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -39,24 +30,28 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Manages mechanics and the service revenue split: the summary KPI card, the
+ * paginated listing with per-mechanic earnings, mechanic create/update/archive/
+ * trash, and the mechanic/store split setting. Commission payouts live in
+ * {@link MechanicPayoutService}.
+ */
 @Service
 @RequiredArgsConstructor
 public class MechanicService {
 
-    private static final String COMMISSION_RATE_KEY = "mechanic_commission_rate";
-    private static final int DEFAULT_MECHANIC_SHARE_PERCENT = 80;
     private static final BigDecimal HUNDRED = new BigDecimal("100");
 
     private final MechanicRepository mechanicRepository;
     private final MechanicPayoutRepository mechanicPayoutRepository;
     private final SoldItemRepository soldItemRepository;
-    private final SystemSettingRepository systemSettingRepository;
-    private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
+    private final MechanicShareSettings shareSettings;
 
+    /** Returns the mechanics summary: service revenue split between store and mechanics. */
     @Transactional(readOnly = true)
     public MechanicSummaryResponse getSummary() {
-        int mechanicSharePercent = resolveMechanicSharePercent();
+        int mechanicSharePercent = shareSettings.currentPercent();
         int storeSharePercent = 100 - mechanicSharePercent;
 
         BigDecimal totalRevenue = soldItemRepository.sumTotalActiveServiceSales();
@@ -81,6 +76,7 @@ public class MechanicService {
                 .build();
     }
 
+    /** Lists mechanics with optional status/search filters, each with its sales and earnings figures. */
     @Transactional(readOnly = true)
     public PagedResponse<MechanicListItemResponse> listMechanics(
             int page,
@@ -130,7 +126,7 @@ public class MechanicService {
             }
         }
 
-        int mechanicSharePercent = resolveMechanicSharePercent();
+        int mechanicSharePercent = shareSettings.currentPercent();
         List<MechanicListItemResponse> items = mechanics.isEmpty()
                 ? Collections.emptyList()
                 : mechanics.stream().map(m -> toListItem(m, salesByMechanic, paidOutByMechanic, mechanicSharePercent)).toList();
@@ -144,6 +140,7 @@ public class MechanicService {
                 .build();
     }
 
+    /** Creates a new mechanic after validating name uniqueness. */
     @Transactional
     public MechanicListItemResponse createMechanic(MechanicRequest request, String actorUsername) {
         String normalizedName = normalizeName(request.getFullName());
@@ -160,12 +157,13 @@ public class MechanicService {
                 .build();
 
         Mechanic saved = mechanicRepository.save(mechanic);
-        recordAudit(actorUsername, "CREATE", "Mechanic",
+        auditRecorder.recordByActor(actorUsername, "CREATE", "Mechanic", null,
                 "Added mechanic '" + saved.getFullName() + "' (" + saved.getStatus() + ")");
 
-        return toListItem(saved, Collections.emptyMap(), Collections.emptyMap(), resolveMechanicSharePercent());
+        return toListItem(saved, Collections.emptyMap(), Collections.emptyMap(), shareSettings.currentPercent());
     }
 
+    /** Updates an existing mechanic's name and status. */
     @Transactional
     public MechanicListItemResponse updateMechanic(Long mechanicId, MechanicRequest request, String actorUsername) {
         Mechanic mechanic = mechanicRepository.findActiveById(mechanicId)
@@ -182,7 +180,7 @@ public class MechanicService {
         mechanic.setStatus(normalizedStatus);
         Mechanic saved = mechanicRepository.save(mechanic);
 
-        recordAudit(actorUsername, "UPDATE", "Mechanic",
+        auditRecorder.recordByActor(actorUsername, "UPDATE", "Mechanic", null,
                 "Updated mechanic '" + saved.getFullName() + "' (" + saved.getStatus() + ")");
 
         Map<Long, BigDecimal> salesByMechanic = new HashMap<>();
@@ -194,9 +192,10 @@ public class MechanicService {
             paidOutByMechanic.put(row.getMechanicId(), row.getTotalPaidOut());
         }
 
-        return toListItem(saved, salesByMechanic, paidOutByMechanic, resolveMechanicSharePercent());
+        return toListItem(saved, salesByMechanic, paidOutByMechanic, shareSettings.currentPercent());
     }
 
+    /** Moves a mechanic to the Archived state. */
     @Transactional
     public void archiveMechanic(Long mechanicId, String actorUsername) {
         Mechanic mechanic = mechanicRepository.findActiveById(mechanicId)
@@ -204,10 +203,11 @@ public class MechanicService {
         mechanic.setStatus("Archived");
         mechanicRepository.save(mechanic);
 
-        recordAudit(actorUsername, "ARCHIVE", "Mechanic",
+        auditRecorder.recordByActor(actorUsername, "ARCHIVE", "Mechanic", null,
                 "Archived mechanic '" + mechanic.getFullName() + "'");
     }
 
+    /** Moves a mechanic to Trash (soft delete). */
     @Transactional
     public void trashMechanic(Long mechanicId, String actorUsername) {
         Mechanic mechanic = mechanicRepository.findActiveById(mechanicId)
@@ -215,10 +215,11 @@ public class MechanicService {
         mechanic.setDeletedAt(OffsetDateTime.now());
         mechanicRepository.save(mechanic);
 
-        recordAudit(actorUsername, "DELETE", "Mechanic",
+        auditRecorder.recordByActor(actorUsername, "DELETE", "Mechanic", null,
                 "Moved mechanic '" + mechanic.getFullName() + "' to trash");
     }
 
+    /** Updates the mechanic/store revenue split and returns the refreshed summary. */
     @Transactional
     public MechanicSummaryResponse updateServiceSplit(ServiceSplitRequest request, String actorUsername) {
         int share = request.getMechanicSharePercent();
@@ -226,152 +227,15 @@ public class MechanicService {
             throw new BadRequestException("Mechanic share percentage must be between 0 and 100.");
         }
 
-        SystemSetting setting = systemSettingRepository.findById(COMMISSION_RATE_KEY)
-                .orElseGet(() -> SystemSetting.builder()
-                        .settingKey(COMMISSION_RATE_KEY)
-                        .description("Percentage of service revenue allocated to the assigned mechanic.")
-                        .build());
-        setting.setSettingValue(String.valueOf(share));
-        systemSettingRepository.save(setting);
+        shareSettings.updatePercent(share);
 
-        recordAudit(actorUsername, "UPDATE", "SystemSetting",
+        auditRecorder.recordByActor(actorUsername, "UPDATE", "SystemSetting", null,
                 "Updated service revenue split to " + share + "% mechanic / " + (100 - share) + "% store");
 
         return getSummary();
     }
 
-    @Transactional(readOnly = true)
-    public MechanicPayoutHistoryResponse getPayoutHistory(Long mechanicId) {
-        Mechanic mechanic = mechanicRepository.findActiveById(mechanicId)
-                .orElseThrow(() -> new ResourceNotFoundException("Mechanic not found."));
-
-        BigDecimal totalEarnings = computeMechanicTotalEarnings(mechanic);
-        BigDecimal totalPaidOut = mechanicPayoutRepository.sumAmountByMechanicId(mechanicId);
-        if (totalPaidOut == null) {
-            totalPaidOut = BigDecimal.ZERO;
-        }
-        totalPaidOut = totalPaidOut.setScale(2, RoundingMode.HALF_UP);
-
-        BigDecimal remainingBalance = totalEarnings.subtract(totalPaidOut)
-                .max(BigDecimal.ZERO)
-                .setScale(2, RoundingMode.HALF_UP);
-
-        List<MechanicPayoutResponse> payouts = mechanicPayoutRepository
-                .findByMechanicIdWithProcessor(mechanicId)
-                .stream()
-                .map(this::toPayoutResponse)
-                .toList();
-
-        return MechanicPayoutHistoryResponse.builder()
-                .mechanicId(mechanic.getMechanicId())
-                .mechanicName(mechanic.getFullName())
-                .totalEarnings(totalEarnings)
-                .totalPaidOut(totalPaidOut)
-                .remainingBalance(remainingBalance)
-                .payouts(payouts)
-                .build();
-    }
-
-    @Transactional
-    public MechanicPayoutResponse recordPayout(
-            Long mechanicId,
-            MechanicPayoutRequest request,
-            String actorUsername
-    ) {
-        Mechanic mechanic = mechanicRepository.findActiveById(mechanicId)
-                .orElseThrow(() -> new ResourceNotFoundException("Mechanic not found."));
-
-        if (request.getAmount() == null) {
-            throw new BadRequestException("Payout amount is required.");
-        }
-        BigDecimal amount = request.getAmount().setScale(2, RoundingMode.HALF_UP);
-        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BadRequestException("Payout amount must be greater than 0.");
-        }
-
-        BigDecimal totalEarnings = computeMechanicTotalEarnings(mechanic);
-        BigDecimal totalPaidOut = mechanicPayoutRepository.sumAmountByMechanicId(mechanicId);
-        if (totalPaidOut == null) {
-            totalPaidOut = BigDecimal.ZERO;
-        }
-        totalPaidOut = totalPaidOut.setScale(2, RoundingMode.HALF_UP);
-
-        BigDecimal remainingBalance = totalEarnings.subtract(totalPaidOut)
-                .setScale(2, RoundingMode.HALF_UP);
-        if (remainingBalance.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BadRequestException("No remaining balance available for payout.");
-        }
-        if (amount.compareTo(remainingBalance) > 0) {
-            throw new BadRequestException(
-                    "Payout amount exceeds remaining balance of ₱" + remainingBalance.toPlainString() + "."
-            );
-        }
-
-        String normalizedNotes = "Commission payout";
-        if (request.getNotes() != null && !request.getNotes().trim().isEmpty()) {
-            normalizedNotes = request.getNotes().trim();
-            if (normalizedNotes.length() > 500) {
-                throw new BadRequestException("Notes must be at most 500 characters.");
-            }
-        }
-
-        User actor = actorUsername == null
-                ? null
-                : userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
-
-        MechanicPayout payout = MechanicPayout.builder()
-                .mechanic(mechanic)
-                .amount(amount)
-                .processedBy(actor)
-                .notes(normalizedNotes)
-                .build();
-
-        MechanicPayout saved = mechanicPayoutRepository.save(payout);
-        recordAudit(actorUsername, "CREATE", "MechanicPayout",
-                "Recorded payout of ₱" + amount.toPlainString()
-                        + " for mechanic '" + mechanic.getFullName() + "'"
-                        + (normalizedNotes != null ? " — " + normalizedNotes : ""));
-
-        return toPayoutResponse(saved);
-    }
-
-    private BigDecimal computeMechanicTotalEarnings(Mechanic mechanic) {
-        int mechanicSharePercent = resolveMechanicSharePercent();
-        BigDecimal totalSales = BigDecimal.ZERO;
-        for (SoldItemRepository.MechanicSalesProjection row :
-                soldItemRepository.sumSalesByMechanicIds(List.of(mechanic.getMechanicId()))) {
-            if (row.getTotalSales() != null) {
-                totalSales = row.getTotalSales();
-            }
-        }
-        totalSales = totalSales.setScale(2, RoundingMode.HALF_UP);
-
-        BigDecimal mechanicShare = totalSales
-                .multiply(BigDecimal.valueOf(mechanicSharePercent))
-                .divide(HUNDRED, 2, RoundingMode.HALF_UP);
-
-        BigDecimal adjustment = mechanic.getEarningsAdjustment() == null
-                ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-                : mechanic.getEarningsAdjustment().setScale(2, RoundingMode.HALF_UP);
-
-        return mechanicShare.add(adjustment).setScale(2, RoundingMode.HALF_UP);
-    }
-
-    private MechanicPayoutResponse toPayoutResponse(MechanicPayout payout) {
-        String processedByName = payout.getProcessedBy() == null
-                ? "System"
-                : payout.getProcessedBy().getFullName();
-        return MechanicPayoutResponse.builder()
-                .payoutId(payout.getPayoutId())
-                .mechanicId(payout.getMechanic().getMechanicId())
-                .mechanicName(payout.getMechanic().getFullName())
-                .amount(payout.getAmount().setScale(2, RoundingMode.HALF_UP))
-                .notes(payout.getNotes())
-                .processedByName(processedByName)
-                .payoutDate(payout.getPayoutDate())
-                .build();
-    }
-
+    /** Maps a mechanic and its pre-computed sales/payout maps to the list item payload. */
     private MechanicListItemResponse toListItem(
             Mechanic mechanic,
             Map<Long, BigDecimal> salesByMechanic,
@@ -413,20 +277,7 @@ public class MechanicService {
                 .build();
     }
 
-    private int resolveMechanicSharePercent() {
-        return systemSettingRepository.findById(COMMISSION_RATE_KEY)
-                .map(SystemSetting::getSettingValue)
-                .map(val -> {
-                    try {
-                        int parsed = Integer.parseInt(val.trim());
-                        return Math.min(100, Math.max(0, parsed));
-                    } catch (NumberFormatException ex) {
-                        return DEFAULT_MECHANIC_SHARE_PERCENT;
-                    }
-                })
-                .orElse(DEFAULT_MECHANIC_SHARE_PERCENT);
-    }
-
+    /** Validates and trims a mechanic name. */
     private String normalizeName(String raw) {
         if (raw == null || raw.trim().isEmpty()) {
             throw new BadRequestException("Mechanic name is required.");
@@ -438,6 +289,7 @@ public class MechanicService {
         return trimmed;
     }
 
+    /** Normalises a status to Active/Inactive, defaulting to Active when blank. */
     private String normalizeStatus(String raw) {
         if (raw == null) {
             return "Active";
@@ -450,15 +302,5 @@ public class MechanicService {
             return "Inactive";
         }
         throw new BadRequestException("Status must be either Active or Inactive.");
-    }
-
-    private void recordAudit(String username, String action, String entityType, String details) {
-        User actor = username == null ? null : userRepository.findActiveByUsernameIgnoreCase(username).orElse(null);
-        auditLogRepository.save(AuditLog.builder()
-                .user(actor)
-                .action(action)
-                .entityType(entityType)
-                .details(details)
-                .build());
     }
 }
