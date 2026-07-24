@@ -11,6 +11,11 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link Inventory}. Provides active-row lookups with
+ * product relations eagerly fetched, stock-level aggregate counts, and the
+ * low/out-of-stock query used by the dashboard and inventory alerts.
+ */
 @Repository
 public interface InventoryRepository extends JpaRepository<Inventory, Long>, JpaSpecificationExecutor<Inventory> {
 

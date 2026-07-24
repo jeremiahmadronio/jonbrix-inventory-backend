@@ -8,6 +8,10 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+/**
+ * Spring Data repository for {@link InventoryStockEvent}, providing a paginated
+ * stock-change history per inventory row with the acting user eagerly fetched.
+ */
 @Repository
 public interface InventoryStockEventRepository extends JpaRepository<InventoryStockEvent, Long> {
 

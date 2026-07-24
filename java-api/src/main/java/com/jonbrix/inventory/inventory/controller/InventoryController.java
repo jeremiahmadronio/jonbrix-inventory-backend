@@ -5,6 +5,7 @@ import com.jonbrix.inventory.inventory.dto.InventoryBulkAdjustRequest;
 import com.jonbrix.inventory.inventory.dto.InventoryDetailsResponse;
 import com.jonbrix.inventory.inventory.dto.InventoryItemResponse;
 import com.jonbrix.inventory.inventory.dto.InventoryPageResponse;
+import com.jonbrix.inventory.inventory.service.InventoryAdjustmentService;
 import com.jonbrix.inventory.inventory.service.InventoryService;
 import com.jonbrix.inventory.shared.dto.ApiResponse;
 import jakarta.validation.Valid;
@@ -13,13 +14,20 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+/**
+ * REST endpoints for inventory: listing, details, manual adjustments (single and
+ * bulk), and archive/trash. Read and lifecycle work is delegated to
+ * {@link InventoryService}; stock adjustments to {@link InventoryAdjustmentService}.
+ */
 @RestController
 @RequestMapping("/api/inventory")
 @RequiredArgsConstructor
 public class InventoryController {
 
     private final InventoryService inventoryService;
+    private final InventoryAdjustmentService inventoryAdjustmentService;
 
+    /** Lists inventory with pagination and optional category/stock-status/search filters. */
     @GetMapping
     public ResponseEntity<ApiResponse<InventoryPageResponse>> listInventory(
             @RequestParam(defaultValue = "1") int page,
@@ -33,6 +41,7 @@ public class InventoryController {
         );
     }
 
+    /** Returns full inventory details, including a page of its stock-event history. */
     @GetMapping("/{inventoryId}")
     public ResponseEntity<ApiResponse<InventoryDetailsResponse>> getInventoryDetails(
             @PathVariable Long inventoryId,
@@ -44,6 +53,7 @@ public class InventoryController {
         );
     }
 
+    /** Applies a single manual adjustment (restock/deduct/physical count/reorder level). */
     @PutMapping("/{inventoryId}/adjust")
     public ResponseEntity<ApiResponse<InventoryItemResponse>> adjustInventory(
             @PathVariable Long inventoryId,
@@ -51,10 +61,11 @@ public class InventoryController {
             Authentication authentication
     ) {
         String actor = authentication != null ? authentication.getName() : null;
-        InventoryItemResponse updated = inventoryService.adjustInventory(inventoryId, request, actor);
+        InventoryItemResponse updated = inventoryAdjustmentService.adjustInventory(inventoryId, request, actor);
         return ResponseEntity.ok(ApiResponse.ok("Inventory updated successfully", updated));
     }
 
+    /** Moves an inventory item to the Archived state. */
     @PutMapping("/{inventoryId}/archive")
     public ResponseEntity<ApiResponse<Void>> archiveInventory(
             @PathVariable Long inventoryId,
@@ -65,6 +76,7 @@ public class InventoryController {
         return ResponseEntity.ok(ApiResponse.okMessage("Inventory item archived successfully"));
     }
 
+    /** Moves an inventory item to Trash (soft delete). */
     @PutMapping("/{inventoryId}/trash")
     public ResponseEntity<ApiResponse<Void>> moveToTrash(
             @PathVariable Long inventoryId,
@@ -75,13 +87,14 @@ public class InventoryController {
         return ResponseEntity.ok(ApiResponse.okMessage("Inventory item moved to trash"));
     }
 
+    /** Applies restock/deduct adjustments across multiple inventory items at once. */
     @PostMapping("/bulk-adjust")
     public ResponseEntity<ApiResponse<Integer>> bulkAdjustInventory(
             @Valid @RequestBody InventoryBulkAdjustRequest request,
             Authentication authentication
     ) {
         String actor = authentication != null ? authentication.getName() : null;
-        int count = inventoryService.bulkAdjustInventory(request, actor);
+        int count = inventoryAdjustmentService.bulkAdjustInventory(request, actor);
         return ResponseEntity.ok(
                 ApiResponse.ok("Adjusted " + count + " inventory item(s) successfully", count)
         );
