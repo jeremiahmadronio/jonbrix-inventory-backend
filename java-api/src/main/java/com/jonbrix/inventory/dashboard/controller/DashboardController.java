@@ -9,6 +9,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * REST endpoint for the dashboard landing page. Thin controller delegating all
+ * aggregation to {@link DashboardService}.
+ */
 @RestController
 @RequestMapping("/api/dashboard")
 @RequiredArgsConstructor
@@ -16,6 +20,7 @@ public class DashboardController {
 
     private final DashboardService dashboardService;
 
+    /** Returns the dashboard overview: sales KPIs, stock alerts, recent activity, and top sellers. */
     @GetMapping("/overview")
     public ResponseEntity<ApiResponse<DashboardOverviewResponse>> getOverview() {
         return ResponseEntity.ok(ApiResponse.ok(dashboardService.getOverview()));

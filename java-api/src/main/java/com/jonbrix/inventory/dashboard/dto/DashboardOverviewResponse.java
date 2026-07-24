@@ -9,6 +9,11 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * Dashboard landing-page payload: headline KPIs (sales, stock, orders,
+ * mechanics) plus the 15-day sales chart, stock alerts, recent activity, and
+ * top-selling products.
+ */
 @Data
 @Builder
 @NoArgsConstructor
@@ -30,6 +35,7 @@ public class DashboardOverviewResponse {
     private List<RecentActivityItem> recentActivities;
     private List<TopSellingProductItem> topSellingProducts;
 
+    /** A single day on the sales chart. */
     @Data
     @Builder
     @NoArgsConstructor
@@ -40,6 +46,7 @@ public class DashboardOverviewResponse {
         private long transactions;
     }
 
+    /** A low- or out-of-stock inventory item surfaced as an alert. */
     @Data
     @Builder
     @NoArgsConstructor
@@ -54,6 +61,7 @@ public class DashboardOverviewResponse {
         private String status;
     }
 
+    /** A recent audit-log entry shown in the activity feed. */
     @Data
     @Builder
     @NoArgsConstructor
@@ -67,6 +75,7 @@ public class DashboardOverviewResponse {
         private OffsetDateTime createdAt;
     }
 
+    /** A top-selling product with its revenue, units sold, and current stock. */
     @Data
     @Builder
     @NoArgsConstructor
