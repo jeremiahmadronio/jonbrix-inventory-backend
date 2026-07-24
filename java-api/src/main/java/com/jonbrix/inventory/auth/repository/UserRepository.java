@@ -9,9 +9,18 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Data access for {@link User} accounts.
+ *
+ * <p>Every finder returns only "live" rows — those with no {@code deletedAt} and
+ * no {@code purgedAt} — except the archive and trash listings, which exist to
+ * surface those very rows. Lookups by username and email are case-insensitive
+ * and ignore surrounding whitespace.
+ */
 @Repository
 public interface UserRepository extends JpaRepository<User, Long> {
 
+    /** Active users (not archived, deleted, or purged) with their role, ordered by id ascending. */
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r
@@ -22,6 +31,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     List<User> findAllActiveWithRole();
 
+    /** Archived users (deactivated but not deleted) with their role, ordered by id descending. */
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r
@@ -32,6 +42,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     List<User> findAllArchivedWithRole();
 
+    /** Users moved to the trash (deleted but not purged) with their role, most recently deleted first. */
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r
@@ -41,6 +52,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     List<User> findAllDeletedWithRole();
 
+    /** A single user (with role) by id, excluding purged rows. */
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r
@@ -49,6 +61,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     Optional<User> findByIdNotPurgedWithRole(@Param("userId") Long userId);
 
+    /** A single user (with role) by id, including archived and deleted rows. */
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r
@@ -56,6 +69,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     Optional<User> findByIdWithRole(@Param("userId") Long userId);
 
+    /** Live user matching the username case-insensitively and ignoring surrounding whitespace. */
     @Query("""
             SELECT DISTINCT u FROM User u
             WHERE LOWER(TRIM(u.username)) = LOWER(TRIM(:username))
@@ -64,6 +78,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     Optional<User> findLiveByUsernameIgnoreCase(@Param("username") String username);
 
+    /** Live user matching the email case-insensitively and ignoring surrounding whitespace. */
     @Query("""
             SELECT DISTINCT u FROM User u
             WHERE u.email IS NOT NULL
@@ -73,6 +88,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     Optional<User> findLiveByEmailIgnoreCase(@Param("email") String email);
 
+    /** Live user by username with role and permissions eagerly loaded — used during authentication. */
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r
@@ -83,6 +99,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             """)
     Optional<User> findActiveByUsernameIgnoreCase(@Param("username") String username);
 
+    /** Live user by employee code with role and permissions eagerly loaded, matched case-insensitively. */
     @Query("""
             SELECT DISTINCT u FROM User u
             JOIN FETCH u.role r

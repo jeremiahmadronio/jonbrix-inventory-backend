@@ -7,12 +7,10 @@ import com.jonbrix.inventory.auth.dto.RoleResponse;
 import com.jonbrix.inventory.auth.model.Permission;
 import com.jonbrix.inventory.auth.model.PermissionCatalog;
 import com.jonbrix.inventory.auth.model.Role;
-import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.PermissionRepository;
 import com.jonbrix.inventory.auth.repository.RoleRepository;
 import com.jonbrix.inventory.auth.repository.UserRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
@@ -30,17 +28,25 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/**
+ * Manages roles and their permission grants: listing the permission catalog and
+ * active roles, and creating, updating, archiving, or trashing roles. The
+ * reserved {@link RootAdminResolver#ADMIN_ROLE_NAME} role is treated as an
+ * immutable system role with full access.
+ */
 @Service
 @RequiredArgsConstructor
 public class RoleManagementService {
 
-    private static final String ADMIN_ROLE_NAME = "Administrator";
-
     private final RoleRepository roleRepository;
     private final PermissionRepository permissionRepository;
     private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
 
+    /**
+     * Returns the static permission catalog (modules and their actions) used to
+     * render the role editor.
+     */
     @Transactional(readOnly = true)
     public List<PermissionModuleResponse> getPermissionCatalog() {
         return PermissionCatalog.MODULES.stream()
@@ -57,6 +63,11 @@ public class RoleManagementService {
                 .toList();
     }
 
+    /**
+     * Lists all active roles with their permissions and active-user counts.
+     *
+     * @return the active roles, ordered by id
+     */
     @Transactional(readOnly = true)
     public List<RoleResponse> listActiveRoles() {
         List<Role> roles = roleRepository.findAllActiveWithPermissions();
@@ -69,13 +80,21 @@ public class RoleManagementService {
                 .toList();
     }
 
+    /**
+     * Creates a new role. The name must be unique and must not be the reserved
+     * Administrator name, and at least one valid permission is required.
+     *
+     * @param request       the role name, description, and permission groups
+     * @param actorUsername the administrator performing the action (for auditing)
+     * @return the created role
+     */
     @Transactional
     public RoleResponse createRole(RoleRequest request, String actorUsername) {
         String normalizedName = request.getName() == null ? "" : request.getName().trim();
         if (normalizedName.isEmpty()) {
             throw new BadRequestException("Role name is required.");
         }
-        if (ADMIN_ROLE_NAME.equalsIgnoreCase(normalizedName)) {
+        if (RootAdminResolver.ADMIN_ROLE_NAME.equalsIgnoreCase(normalizedName)) {
             throw new BadRequestException("The Administrator role name is reserved.");
         }
 
@@ -96,9 +115,10 @@ public class RoleManagementService {
                 .build();
 
         Role saved = roleRepository.save(role);
-        recordAudit(
+        auditRecorder.recordByActor(
                 actorUsername,
                 "CREATE_ROLE",
+                "role",
                 saved.getRoleId(),
                 "Created role '" + saved.getRoleName() + "' with " + resolvedPermissions.size() + " permissions"
         );
@@ -106,6 +126,15 @@ public class RoleManagementService {
         return toRoleResponse(saved, 0L);
     }
 
+    /**
+     * Updates an existing role's name, description, and permissions. Archived or
+     * deleted roles cannot be edited, and the Administrator role is locked.
+     *
+     * @param roleId        the role to update
+     * @param request       the new name, description, and permission groups
+     * @param actorUsername the administrator performing the action (for auditing)
+     * @return the updated role
+     */
     @Transactional
     public RoleResponse updateRole(Long roleId, RoleRequest request, String actorUsername) {
         Role role = roleRepository.findByIdWithPermissions(roleId)
@@ -114,7 +143,7 @@ public class RoleManagementService {
         if (!Boolean.TRUE.equals(role.getIsActive()) || role.getDeletedAt() != null || role.getPurgedAt() != null) {
             throw new BadRequestException("Archived or deleted roles cannot be edited.");
         }
-        if (ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName())) {
+        if (RootAdminResolver.ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName())) {
             throw new ForbiddenException("Administrator role is locked and always has full access.");
         }
 
@@ -122,7 +151,7 @@ public class RoleManagementService {
         if (normalizedName.isEmpty()) {
             throw new BadRequestException("Role name is required.");
         }
-        if (ADMIN_ROLE_NAME.equalsIgnoreCase(normalizedName)) {
+        if (RootAdminResolver.ADMIN_ROLE_NAME.equalsIgnoreCase(normalizedName)) {
             throw new BadRequestException("The Administrator role name is reserved.");
         }
 
@@ -150,9 +179,10 @@ public class RoleManagementService {
                 .filter(u -> u.getRole() != null && saved.getRoleId().equals(u.getRole().getRoleId()))
                 .count();
 
-        recordAudit(
+        auditRecorder.recordByActor(
                 actorUsername,
                 "UPDATE_ROLE",
+                "role",
                 saved.getRoleId(),
                 "Updated role '" + previousName + "'"
                         + (previousName.equals(saved.getRoleName()) ? "" : " -> '" + saved.getRoleName() + "'")
@@ -162,12 +192,20 @@ public class RoleManagementService {
         return toRoleResponse(saved, activeUsers);
     }
 
+    /**
+     * Archives a role (deactivates it) so it disappears from active listings.
+     * The Administrator role, already-archived roles, the actor's own role, and
+     * roles still assigned to active users cannot be archived.
+     *
+     * @param roleId        the role to archive
+     * @param actorUsername the administrator performing the action (for auditing)
+     */
     @Transactional
     public void archiveRole(Long roleId, String actorUsername) {
         Role role = roleRepository.findByIdWithPermissions(roleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Role not found."));
 
-        if (ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName())) {
+        if (RootAdminResolver.ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName())) {
             throw new ForbiddenException("Administrator role cannot be archived.");
         }
         if (!Boolean.TRUE.equals(role.getIsActive()) || role.getDeletedAt() != null || role.getPurgedAt() != null) {
@@ -196,20 +234,29 @@ public class RoleManagementService {
         role.setIsActive(false);
         roleRepository.save(role);
 
-        recordAudit(
+        auditRecorder.recordByActor(
                 actorUsername,
                 "ARCHIVE_ROLE",
+                "role",
                 role.getRoleId(),
                 "Archived role '" + role.getRoleName() + "'"
         );
     }
 
+    /**
+     * Moves a role to the trash (soft delete). The Administrator role,
+     * already-deleted roles, the actor's own role, and roles still assigned to
+     * active users cannot be deleted.
+     *
+     * @param roleId        the role to delete
+     * @param actorUsername the administrator performing the action (for auditing)
+     */
     @Transactional
     public void trashRole(Long roleId, String actorUsername) {
         Role role = roleRepository.findByIdWithPermissions(roleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Role not found."));
 
-        if (ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName())) {
+        if (RootAdminResolver.ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName())) {
             throw new ForbiddenException("Administrator role cannot be deleted.");
         }
         if (role.getDeletedAt() != null || role.getPurgedAt() != null) {
@@ -239,9 +286,10 @@ public class RoleManagementService {
         role.setDeletedAt(OffsetDateTime.now());
         roleRepository.save(role);
 
-        recordAudit(
+        auditRecorder.recordByActor(
                 actorUsername,
                 "DELETE_ROLE",
+                "role",
                 role.getRoleId(),
                 "Moved role '" + role.getRoleName() + "' to Deleted Folder"
         );
@@ -292,7 +340,7 @@ public class RoleManagementService {
     }
 
     private RoleResponse toRoleResponse(Role role, long userCount) {
-        boolean isSystemAdmin = ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName());
+        boolean isSystemAdmin = RootAdminResolver.ADMIN_ROLE_NAME.equalsIgnoreCase(role.getRoleName());
         List<RolePermissionGroupDto> permissionGroups = new ArrayList<>();
 
         if (isSystemAdmin) {
@@ -336,21 +384,5 @@ public class RoleManagementService {
             return null;
         }
         return description.trim();
-    }
-
-    private void recordAudit(String actorUsername, String action, Long entityId, String details) {
-        User actor = (actorUsername == null || actorUsername.isBlank())
-                ? null
-                : userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
-
-        auditLogRepository.save(
-                AuditLog.builder()
-                        .user(actor)
-                        .action(action)
-                        .entityType("role")
-                        .entityId(entityId)
-                        .details(details)
-                        .build()
-        );
     }
 }

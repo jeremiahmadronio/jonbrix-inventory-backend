@@ -9,6 +9,10 @@ import org.springframework.stereotype.Repository;
 
 import com.jonbrix.inventory.auth.model.PasswordResetCode;
 
+/**
+ * Data access for {@link PasswordResetCode} rows — the short-lived 6-digit codes
+ * and single-use reset tokens that back the self-service password reset flow.
+ */
 @Repository
 public interface PasswordResetCodeRepository extends JpaRepository<PasswordResetCode, Long> {
 
@@ -20,7 +24,9 @@ public interface PasswordResetCodeRepository extends JpaRepository<PasswordReset
     /** All still-active rows (unused codes or pending reset tokens) for a user. */
     List<PasswordResetCode> findByUser_UserIdAndUsedAtIsNull(Long userId);
 
+    /** Counts how many codes a user requested since the given time, used for account-level rate limiting. */
     long countByUser_UserIdAndCreatedAtAfter(Long userId, OffsetDateTime since);
 
+    /** Latest unconsumed row matching a reset-token hash, used to exchange a token for a password change. */
     Optional<PasswordResetCode> findFirstByResetTokenHashAndUsedAtIsNullOrderByCreatedAtDesc(String resetTokenHash);
 }

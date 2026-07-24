@@ -13,6 +13,7 @@ import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.auth.service.mfa.TotpService;
 import com.jonbrix.inventory.shared.audit.model.AuditLog;
 import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
@@ -26,6 +27,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.regex.Pattern;
 
+/**
+ * Self-service profile for the signed-in user: reading and updating personal
+ * details, managing the avatar, and enrolling in or leaving admin Two-Factor
+ * Authentication (TOTP). The shared rules are delegated to
+ * {@link RootAdminResolver}, {@link AuthUserMapper}, and {@link AuditRecorder}.
+ */
 @Service
 @RequiredArgsConstructor
 public class ProfileService {
@@ -38,14 +45,21 @@ public class ProfileService {
 
     private final UserRepository userRepository;
     private final AuditLogRepository auditLogRepository;
-    private final AuthService authService;
     private final TotpService totpService;
     private final PasswordEncoder passwordEncoder;
+    private final RootAdminResolver rootAdminResolver;
+    private final AuthUserMapper authUserMapper;
+    private final AuditRecorder auditRecorder;
 
+    /**
+     * Returns the user's profile plus a short list of their most recent activity.
+     *
+     * @param username the authenticated username
+     * @return the profile and recent activity entries
+     */
     @Transactional(readOnly = true)
     public ProfileResponse getProfile(String username) {
         User user = requireActiveUser(username);
-        boolean rootAdmin = authService.isRootAdmin(user);
 
         List<ProfileActivityItemResponse> recentActivity = auditLogRepository
                 .findRecentByUserId(user.getUserId(), PageRequest.of(0, RECENT_ACTIVITY_LIMIT))
@@ -54,11 +68,19 @@ public class ProfileService {
                 .toList();
 
         return ProfileResponse.builder()
-                .user(authService.toAuthUserResponse(user, rootAdmin))
+                .user(authUserMapper.toResponse(user))
                 .recentActivity(recentActivity)
                 .build();
     }
 
+    /**
+     * Updates the user's full name, email, and address. The email is checked for
+     * uniqueness against other live accounts.
+     *
+     * @param username the authenticated username
+     * @param request  the new profile details
+     * @return the updated profile
+     */
     @Transactional
     public AuthUserResponse updateProfile(String username, UpdateProfileRequest request) {
         User user = requireActiveUser(username);
@@ -85,11 +107,20 @@ public class ProfileService {
         user.setAddress(trimmedAddress.isEmpty() ? null : trimmedAddress);
 
         User saved = userRepository.save(user);
-        recordAudit(saved, "UPDATE_PROFILE", "User '" + saved.getUsername() + "' updated their profile information");
+        auditRecorder.recordUserAction(saved, "UPDATE_PROFILE", "User '" + saved.getUsername() + "' updated their profile information");
 
-        return authService.toAuthUserResponse(saved, authService.isRootAdmin(saved));
+        return authUserMapper.toResponse(saved);
     }
 
+    /**
+     * Replaces the user's avatar with the given image data URL, or clears it when
+     * blank. The payload must be a base64 data URL of an allowed image type and
+     * within the size limit.
+     *
+     * @param username the authenticated username
+     * @param request  the avatar data URL (blank to remove)
+     * @return the updated profile
+     */
     @Transactional
     public AuthUserResponse updateAvatar(String username, UpdateAvatarRequest request) {
         User user = requireActiveUser(username);
@@ -101,8 +132,8 @@ public class ProfileService {
         if (dataUrl.isEmpty()) {
             user.setAvatarUrl(null);
             User saved = userRepository.save(user);
-            recordAudit(saved, "UPDATE_AVATAR", "User '" + saved.getUsername() + "' removed their profile picture");
-            return authService.toAuthUserResponse(saved, authService.isRootAdmin(saved));
+            auditRecorder.recordUserAction(saved, "UPDATE_AVATAR", "User '" + saved.getUsername() + "' removed their profile picture");
+            return authUserMapper.toResponse(saved);
         }
 
         if (dataUrl.length() > MAX_AVATAR_DATA_URL_LENGTH) {
@@ -114,11 +145,19 @@ public class ProfileService {
 
         user.setAvatarUrl(dataUrl);
         User saved = userRepository.save(user);
-        recordAudit(saved, "UPDATE_AVATAR", "User '" + saved.getUsername() + "' updated their profile picture");
+        auditRecorder.recordUserAction(saved, "UPDATE_AVATAR", "User '" + saved.getUsername() + "' updated their profile picture");
 
-        return authService.toAuthUserResponse(saved, authService.isRootAdmin(saved));
+        return authUserMapper.toResponse(saved);
     }
 
+    /**
+     * Generates a fresh TOTP secret and provisioning URI for the admin to scan,
+     * without enabling MFA yet.
+     *
+     * @param username the authenticated username
+     * @return the secret and otpauth URI to display as a QR code
+     * @throws ForbiddenException when the account is not an Administrator
+     */
     @Transactional(readOnly = true)
     public MfaSetupResponse setupMfa(String username) {
         User user = requireAdminUser(username);
@@ -137,6 +176,14 @@ public class ProfileService {
                 .build();
     }
 
+    /**
+     * Enables Two-Factor Authentication after verifying the supplied code against
+     * the supplied secret.
+     *
+     * @param username the authenticated username
+     * @param request  the TOTP secret and a code proving the authenticator works
+     * @return the updated profile with {@code totpEnabled = true}
+     */
     @Transactional
     public AuthUserResponse enableMfa(String username, EnableMfaRequest request) {
         User user = requireAdminUser(username);
@@ -152,10 +199,17 @@ public class ProfileService {
         user.setTotpEnabled(true);
         User saved = userRepository.save(user);
 
-        recordAudit(saved, "ENABLE_2FA", "Administrator '" + saved.getUsername() + "' enabled Two-Factor Authentication (2FA)");
-        return authService.toAuthUserResponse(saved, authService.isRootAdmin(saved));
+        auditRecorder.recordUserAction(saved, "ENABLE_2FA", "Administrator '" + saved.getUsername() + "' enabled Two-Factor Authentication (2FA)");
+        return authUserMapper.toResponse(saved);
     }
 
+    /**
+     * Disables Two-Factor Authentication after re-confirming the current password.
+     *
+     * @param username the authenticated username
+     * @param request  the request carrying the current password
+     * @return the updated profile with {@code totpEnabled = false}
+     */
     @Transactional
     public AuthUserResponse disableMfa(String username, DisableMfaRequest request) {
         User user = requireAdminUser(username);
@@ -171,8 +225,8 @@ public class ProfileService {
         user.setTotpSecret(null);
         User saved = userRepository.save(user);
 
-        recordAudit(saved, "DISABLE_2FA", "Administrator '" + saved.getUsername() + "' disabled Two-Factor Authentication (2FA)");
-        return authService.toAuthUserResponse(saved, authService.isRootAdmin(saved));
+        auditRecorder.recordUserAction(saved, "DISABLE_2FA", "Administrator '" + saved.getUsername() + "' disabled Two-Factor Authentication (2FA)");
+        return authUserMapper.toResponse(saved);
     }
 
     private User requireActiveUser(String username) {
@@ -189,22 +243,10 @@ public class ProfileService {
 
     private User requireAdminUser(String username) {
         User user = requireActiveUser(username);
-        boolean rootAdmin = authService.isRootAdmin(user);
-        if (!authService.isAdminAccount(user, rootAdmin)) {
+        if (!rootAdminResolver.isAdminAccount(user)) {
             throw new ForbiddenException("Two-Factor Authentication is only available for Administrator accounts.");
         }
         return user;
-    }
-
-    private void recordAudit(User user, String action, String details) {
-        AuditLog log = AuditLog.builder()
-                .user(user)
-                .action(action)
-                .entityType("user")
-                .entityId(user.getUserId())
-                .details(details)
-                .build();
-        auditLogRepository.save(log);
     }
 
     private ProfileActivityItemResponse toActivityItem(AuditLog log) {

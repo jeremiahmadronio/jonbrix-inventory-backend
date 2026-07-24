@@ -20,6 +20,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * REST endpoints under {@code /api/profile} for the signed-in user: viewing and
+ * editing their profile and avatar, and managing admin Two-Factor Authentication.
+ */
 @RestController
 @RequestMapping("/api/profile")
 @RequiredArgsConstructor
@@ -27,12 +31,14 @@ public class ProfileController {
 
     private final ProfileService profileService;
 
+    /** Returns the authenticated user's profile with their recent activity. */
     @GetMapping
     public ResponseEntity<ApiResponse<ProfileResponse>> getProfile(Authentication authentication) {
         ProfileResponse profile = profileService.getProfile(authentication.getName());
         return ResponseEntity.ok(ApiResponse.ok(profile));
     }
 
+    /** Updates the authenticated user's name, email, and address. */
     @PutMapping
     public ResponseEntity<ApiResponse<AuthUserResponse>> updateProfile(
             Authentication authentication,
@@ -42,6 +48,7 @@ public class ProfileController {
         return ResponseEntity.ok(ApiResponse.ok("Profile updated successfully", updated));
     }
 
+    /** Sets or clears the authenticated user's profile picture. */
     @PutMapping("/avatar")
     public ResponseEntity<ApiResponse<AuthUserResponse>> updateAvatar(
             Authentication authentication,
@@ -51,12 +58,14 @@ public class ProfileController {
         return ResponseEntity.ok(ApiResponse.ok("Profile picture updated", updated));
     }
 
+    /** Generates a TOTP secret and QR provisioning URI to start MFA enrollment. */
     @PostMapping("/mfa/setup")
     public ResponseEntity<ApiResponse<MfaSetupResponse>> setupMfa(Authentication authentication) {
         MfaSetupResponse setup = profileService.setupMfa(authentication.getName());
         return ResponseEntity.ok(ApiResponse.ok(setup));
     }
 
+    /** Enables Two-Factor Authentication after validating a code. */
     @PostMapping("/mfa/enable")
     public ResponseEntity<ApiResponse<AuthUserResponse>> enableMfa(
             Authentication authentication,
@@ -66,6 +75,7 @@ public class ProfileController {
         return ResponseEntity.ok(ApiResponse.ok("Two-Factor Authentication enabled", updated));
     }
 
+    /** Disables Two-Factor Authentication after re-confirming the password. */
     @PostMapping("/mfa/disable")
     public ResponseEntity<ApiResponse<AuthUserResponse>> disableMfa(
             Authentication authentication,

@@ -36,7 +36,7 @@ import com.jonbrix.inventory.auth.model.PasswordResetCode;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.PasswordResetCodeRepository;
 import com.jonbrix.inventory.auth.repository.UserRepository;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.TooManyRequestsException;
 import com.jonbrix.inventory.shared.mail.EmailService;
@@ -50,7 +50,7 @@ class PasswordResetServiceTest {
     @Mock
     private PasswordResetCodeRepository passwordResetCodeRepository;
     @Mock
-    private AuditLogRepository auditLogRepository;
+    private AuditRecorder auditRecorder;
     @Mock
     private EmailService emailService;
     @Mock
@@ -63,13 +63,14 @@ class PasswordResetServiceTest {
 
     @BeforeEach
     void setUp() {
+        PasswordPolicy passwordPolicy = new PasswordPolicy(systemSettingsService, passwordEncoder);
         service = new PasswordResetService(
                 userRepository,
                 passwordResetCodeRepository,
-                auditLogRepository,
                 passwordEncoder,
                 emailService,
-                systemSettingsService
+                passwordPolicy,
+                auditRecorder
         );
 
         user = User.builder()

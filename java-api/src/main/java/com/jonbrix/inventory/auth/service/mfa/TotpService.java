@@ -27,12 +27,26 @@ public class TotpService {
 
     private final SecureRandom secureRandom = new SecureRandom();
 
+    /**
+     * Generates a new random TOTP secret, Base32-encoded for authenticator apps.
+     *
+     * @return a fresh Base32 secret
+     */
     public String generateSecret() {
         byte[] buffer = new byte[SECRET_BYTES];
         secureRandom.nextBytes(buffer);
         return encodeBase32(buffer);
     }
 
+    /**
+     * Builds the {@code otpauth://} provisioning URI that authenticator apps
+     * read from a QR code.
+     *
+     * @param issuer      the app/organisation name shown in the authenticator
+     * @param accountName the account label (usually the user's email or username)
+     * @param secret      the Base32 secret to embed
+     * @return the otpauth URI
+     */
     public String buildOtpAuthUri(String issuer, String accountName, String secret) {
         String encodedIssuer = urlEncode(issuer);
         String encodedAccount = urlEncode(accountName);
@@ -43,6 +57,14 @@ public class TotpService {
                 + "&period=" + TIME_STEP_SECONDS;
     }
 
+    /**
+     * Verifies a 6-digit TOTP code against the given secret, allowing one time
+     * step of clock drift in either direction.
+     *
+     * @param base32Secret the user's stored Base32 secret
+     * @param code         the code entered by the user (whitespace tolerated)
+     * @return {@code true} when the code is valid for the current window
+     */
     public boolean verifyCode(String base32Secret, String code) {
         if (base32Secret == null || base32Secret.isBlank() || code == null) {
             return false;

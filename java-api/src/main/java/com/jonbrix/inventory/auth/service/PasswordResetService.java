@@ -26,13 +26,11 @@ import com.jonbrix.inventory.auth.model.PasswordResetCode;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.PasswordResetCodeRepository;
 import com.jonbrix.inventory.auth.repository.UserRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
 import com.jonbrix.inventory.shared.exception.TooManyRequestsException;
 import com.jonbrix.inventory.shared.mail.EmailService;
-import com.jonbrix.inventory.shared.settings.service.SystemSettingsService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -65,14 +63,24 @@ public class PasswordResetService {
 
     private final UserRepository userRepository;
     private final PasswordResetCodeRepository passwordResetCodeRepository;
-    private final AuditLogRepository auditLogRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
-    private final SystemSettingsService systemSettingsService;
+    private final PasswordPolicy passwordPolicy;
+    private final AuditRecorder auditRecorder;
 
     /** In-memory sliding-window request log keyed by client IP. */
     private final Map<String, Deque<Long>> ipRequestLog = new ConcurrentHashMap<>();
 
+    /**
+     * Starts the reset flow: validates the username/email pair, rate-limits the
+     * request (per IP and per account), invalidates any older codes, and emails a
+     * fresh 6-digit code. Unknown details are silently ignored so accounts cannot
+     * be enumerated.
+     *
+     * @param request  the username and email the user claims
+     * @param clientIp the caller's IP, used for the sliding-window rate limit
+     * @throws TooManyRequestsException when the request budget is exceeded
+     */
     @Transactional
     public void requestResetCode(ForgotPasswordRequest request, String clientIp) {
         OffsetDateTime now = OffsetDateTime.now();
@@ -117,13 +125,22 @@ public class PasswordResetService {
             emailService.sendPasswordResetCodeEmail(user.getEmail(), user.getFullName(), code);
         }
 
-        recordAudit(
+        auditRecorder.recordUserAction(
                 user,
                 "PASSWORD_RESET_CODE_REQUESTED",
                 "Password reset code requested for user '" + user.getUsername() + "'"
         );
     }
 
+    /**
+     * Verifies the emailed 6-digit code and, on success, issues a short-lived
+     * single-use reset token. Failed attempts are counted; too many invalidates
+     * the code.
+     *
+     * @param request the username, email, and code to check
+     * @return the reset token and its lifetime in minutes
+     * @throws BadRequestException when the code is invalid, expired, or exhausted
+     */
     @Transactional
     public VerifyResetCodeResponse verifyResetCode(VerifyResetCodeRequest request) {
         OffsetDateTime now = OffsetDateTime.now();
@@ -157,7 +174,7 @@ public class PasswordResetService {
         row.setCodeHash(passwordEncoder.encode(generateNumericCode()));
         passwordResetCodeRepository.save(row);
 
-        recordAudit(
+        auditRecorder.recordUserAction(
                 user,
                 "PASSWORD_RESET_CODE_VERIFIED",
                 "Password reset code verified for user '" + user.getUsername() + "'"
@@ -169,6 +186,15 @@ public class PasswordResetService {
                 .build();
     }
 
+    /**
+     * Completes the flow: exchanges a valid reset token for a new password,
+     * enforcing {@link PasswordPolicy}, consuming the token, and disconnecting the
+     * user's current session.
+     *
+     * @param request the reset token plus the new and confirmation passwords
+     * @throws BadRequestException  when the token is invalid or expired
+     * @throws ForbiddenException   when the account is inactive
+     */
     @Transactional
     public void resetPassword(ResetPasswordRequest request) {
         OffsetDateTime now = OffsetDateTime.now();
@@ -191,17 +217,7 @@ public class PasswordResetService {
         }
 
         String newPassword = request.getNewPassword();
-        if (systemSettingsService.isStrongPasswordEnforced()) {
-            AuthService.validateStrongPassword(newPassword);
-        } else if (newPassword == null || newPassword.length() < 6) {
-            throw new BadRequestException("Password must be at least 6 characters.");
-        }
-        if (!newPassword.equals(request.getConfirmPassword())) {
-            throw new BadRequestException("New password and confirmation do not match.");
-        }
-        if (user.getPasswordHash() != null && passwordEncoder.matches(newPassword, user.getPasswordHash())) {
-            throw new BadRequestException("New password must be different from your current password.");
-        }
+        passwordPolicy.validateNewPassword(newPassword, request.getConfirmPassword(), user.getPasswordHash());
 
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setMustChangePassword(false);
@@ -214,7 +230,7 @@ public class PasswordResetService {
         row.setUsedAt(now);
         passwordResetCodeRepository.save(row);
 
-        recordAudit(
+        auditRecorder.recordUserAction(
                 user,
                 "PASSWORD_RESET",
                 "Password was reset for user '" + user.getUsername() + "'"
@@ -287,16 +303,5 @@ public class PasswordResetService {
                 a.getBytes(StandardCharsets.UTF_8),
                 b.getBytes(StandardCharsets.UTF_8)
         );
-    }
-
-    private void recordAudit(User user, String action, String details) {
-        AuditLog auditLog = AuditLog.builder()
-                .user(user)
-                .action(action)
-                .entityType("user")
-                .entityId(user.getUserId())
-                .details(details)
-                .build();
-        auditLogRepository.save(auditLog);
     }
 }

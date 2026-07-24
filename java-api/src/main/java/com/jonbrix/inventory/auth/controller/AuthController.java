@@ -27,6 +27,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
+/**
+ * REST endpoints under {@code /api/auth}: login, the current user, logout,
+ * session heartbeat, password change, and the forgot/verify/reset password steps.
+ */
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
@@ -38,6 +42,12 @@ public class AuthController {
     @Value("${app.security.trust-forwarded-headers:false}")
     private boolean trustForwardedHeaders;
 
+    /**
+     * Authenticates the user. The device is taken from the {@code X-Device-Id}
+     * header when present, otherwise from the {@code User-Agent}.
+     *
+     * @return the login result (tokens and user, or a {@code requiresTotp} prompt)
+     */
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<LoginResponse>> login(
             @Valid @RequestBody LoginRequest request,
@@ -51,12 +61,14 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok("Login successful", response));
     }
 
+    /** Returns the authenticated user's profile and permissions. */
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<AuthUserResponse>> me(Authentication authentication) {
         AuthUserResponse user = authService.getCurrentUser(authentication.getName());
         return ResponseEntity.ok(ApiResponse.ok(user));
     }
 
+    /** Ends the authenticated user's session, recording the optional reason. */
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
             Authentication authentication,
@@ -67,12 +79,14 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.okMessage("Logged out successfully"));
     }
 
+    /** Keeps the authenticated user's session alive while they are active. */
     @PostMapping("/heartbeat")
     public ResponseEntity<ApiResponse<Void>> heartbeat(Authentication authentication) {
         authService.heartbeat(authentication.getName());
         return ResponseEntity.ok(ApiResponse.okMessage("Session active"));
     }
 
+    /** Changes the authenticated user's password after re-confirming the current one. */
     @PostMapping("/change-password")
     public ResponseEntity<ApiResponse<AuthUserResponse>> changePassword(
             Authentication authentication,
@@ -82,6 +96,10 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok("Password updated successfully", updated));
     }
 
+    /**
+     * Starts the password reset flow. Always returns the same generic message so
+     * account existence cannot be probed.
+     */
     @PostMapping("/forgot-password")
     public ResponseEntity<ApiResponse<Void>> forgotPassword(
             @Valid @RequestBody ForgotPasswordRequest request,
@@ -91,6 +109,7 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.okMessage(PasswordResetService.GENERIC_FORGOT_MESSAGE));
     }
 
+    /** Verifies the emailed reset code and returns a single-use reset token. */
     @PostMapping("/verify-reset-code")
     public ResponseEntity<ApiResponse<VerifyResetCodeResponse>> verifyResetCode(
             @Valid @RequestBody VerifyResetCodeRequest request
@@ -99,6 +118,7 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
+    /** Completes the reset by setting a new password using a valid reset token. */
     @PostMapping("/reset-password")
     public ResponseEntity<ApiResponse<Void>> resetPassword(
             @Valid @RequestBody ResetPasswordRequest request

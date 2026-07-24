@@ -222,6 +222,52 @@ flowchart LR
 
 Forecasting is a separate FastAPI app in `python-forecasting/`. The Java `forecasting` package calls it.
 
+## Algorithms
+
+The forecasting service produces two outputs: a **sales (revenue) forecast** and a **stock prediction**. Both run in `python-forecasting/services/analytics_engine.py`, read the database read-only, and use a single timezone (Asia/Manila). All history ends **yesterday**; the current day is never treated as complete.
+
+### Data scope
+
+- Sales count only when `status = 'Completed'` and `invoice_date < today`. Voided and refunded sales, and future-dated rows, are ignored.
+- Approved customer returns are netted out (revenue and units) exactly once — only when the return is live and its original sale is `Completed`, so a fully-refunded sale is not deducted twice.
+- Archived, deleted, or purged products and inventory rows are excluded. Services (`is_service = TRUE`) never appear in stock predictions.
+
+### Sales (revenue) forecast
+
+`assemble_sales_forecast` loads up to 730 days of net daily revenue and trims leading zeros, treats an isolated zero-sale day between positive sales as a closed day, then fits **Prophet**. Prophet is accepted only when history ≥ 30 days and ≥ 10 non-zero days; otherwise it falls back to a 7-day rolling mean with ±12% bands.
+
+Prophet uses PH country holidays, additive seasonality, weekly (when ≥ 28 days) and yearly seasonality, and a 0.95 interval. Inputs are SSA-denoised; outputs (`yhat`, trend, bounds) are smoothed and clamped so `0 ≤ lower ≤ forecast ≤ upper`. Horizon is 30 days.
+
+- **Accuracy** — `forecast_accuracy` is a real out-of-sample backtest: hold out the last 30 days, retrain, compute WAPE, and report `100 − WAPE`. It needs ≥ 90 days of history, otherwise `null`.
+- **Trend direction** — compares the first vs second half of the horizon: `up` (> 1.03×), `down` (< 0.97×), else `flat`.
+
+### Product demand (hybrid)
+
+`compute_product_demand` is shared by both endpoints, so a product's demand is identical in the sales and stock views. It starts from **velocity** (a weighted mix of 14/30/365-day and all-time daily averages, normalized by active days), applies a **momentum** factor from the 14-day growth ratio, and — for the top 5 sellers with enough history — blends in a per-product Prophet fit:
+
+```text
+if Prophet eligible:  daily = 0.60·prophet_daily + 0.40·velocity
+else:                 daily = velocity · momentum_factor
+```
+
+Confidence is `accuracy/100` (clamped `[0.15, 0.95]`) when Prophet is used, otherwise a blend of volume and stability (clamped `[0.20, 0.85]`). `days_to_stockout = stock / daily`, capped at 365 days.
+
+### Stock prediction
+
+`assemble_stock_prediction` projects demand over 14 days plus a safety buffer, then derives the target stock, 7/14/30-day stock levels, and a recommended order that always subtracts incoming purchase-order quantity.
+
+```text
+demand_14d    = max(qty_14 · momentum, daily · 14)
+safety_buffer = max(reorder_level, daily · 3)
+target_stock  = demand_14d + safety_buffer
+```
+
+**Urgency** uses **physical stock only** (incoming quantity is not added): `stock ≤ 0` or `days_to_stockout < 7` → High; `days_to_stockout < 14` or `demand_14d > stock` → Medium; otherwise Low. An inventory status of `Out of Stock` overrides to High, and `Low` with a Low base becomes Medium.
+
+### Caching and retraining
+
+Both models are persisted (`analytics_model_cache`, 6-hour TTL) so repeat requests are instant. GET endpoints serve the cache when `status = 'ready'`; on a miss they compute **write-through**, assembling the full 365-day horizon and slicing to the requested `days` (7–365). `POST /api/forecasting/retrain` rebuilds both models under one lock and shares a per-run Prophet cache; `POST /api/forecasting/clear-cache` marks the entries stale. The cache is also pre-warmed in the background at startup.
+
 ## Database Design
 
 The schema is the Flyway files in `java-api/src/main/resources/db/migration` (`V1` through `V11`). The images below are area diagrams. Several column names on the images do not match those SQL files. Where they differ, the migrations are the source of truth.

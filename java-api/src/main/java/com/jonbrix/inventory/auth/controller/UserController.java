@@ -22,6 +22,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * REST endpoints under {@code /api/users} for the admin user directory:
+ * the dashboard summary, the searchable user list, and account lifecycle actions
+ * (create, update, archive, reset password, lock/unlock, delete).
+ */
 @RestController
 @RequestMapping("/api/users")
 @RequiredArgsConstructor
@@ -29,11 +34,13 @@ public class UserController {
 
     private final UserManagementService userManagementService;
 
+    /** Returns the users dashboard summary (totals, logins today, roles). */
     @GetMapping("/summary")
     public ResponseEntity<ApiResponse<UserSummaryResponse>> getSummary() {
         return ResponseEntity.ok(ApiResponse.ok(userManagementService.getSummary()));
     }
 
+    /** Lists users with optional role filter and free-text search, paginated. */
     @GetMapping
     public ResponseEntity<ApiResponse<PagedResponse<UserListItemResponse>>> listUsers(
             @RequestParam(defaultValue = "1") int page,
@@ -46,6 +53,7 @@ public class UserController {
         ));
     }
 
+    /** Creates a new user and emails a temporary password ({@code 201 Created}). */
     @PostMapping
     public ResponseEntity<ApiResponse<UserListItemResponse>> createUser(
             @Valid @RequestBody CreateUserRequest request,
@@ -57,6 +65,7 @@ public class UserController {
                 .body(ApiResponse.ok("User created successfully", created));
     }
 
+    /** Updates a user's username, name, email, and role. */
     @PutMapping("/{userId}")
     public ResponseEntity<ApiResponse<UserListItemResponse>> updateUser(
             @PathVariable Long userId,
@@ -68,6 +77,7 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok("User updated successfully", updated));
     }
 
+    /** Archives (deactivates) a user. */
     @PutMapping("/{userId}/archive")
     public ResponseEntity<ApiResponse<Void>> archiveUser(
             @PathVariable Long userId,
@@ -78,6 +88,7 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok("User archived successfully", null));
     }
 
+    /** Resets a user's password and emails a new temporary one. */
     @PostMapping("/{userId}/reset-password")
     public ResponseEntity<ApiResponse<Void>> resetPassword(
             @PathVariable Long userId,
@@ -88,6 +99,7 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok("Temporary password sent to user's email", null));
     }
 
+    /** Locks a user account. */
     @PutMapping("/{userId}/lock")
     public ResponseEntity<ApiResponse<UserListItemResponse>> lockUser(
             @PathVariable Long userId,
@@ -98,6 +110,7 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok("User account locked", updated));
     }
 
+    /** Unlocks a user account. */
     @PutMapping("/{userId}/unlock")
     public ResponseEntity<ApiResponse<UserListItemResponse>> unlockUser(
             @PathVariable Long userId,
@@ -108,6 +121,7 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok("User account unlocked", updated));
     }
 
+    /** Moves a user to the Deleted Folder (soft delete). */
     @DeleteMapping("/{userId}")
     public ResponseEntity<ApiResponse<Void>> trashUser(
             @PathVariable Long userId,

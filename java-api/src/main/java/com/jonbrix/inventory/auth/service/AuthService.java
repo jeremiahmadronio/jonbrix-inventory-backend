@@ -4,13 +4,10 @@ import com.jonbrix.inventory.auth.dto.AuthUserResponse;
 import com.jonbrix.inventory.auth.dto.ChangePasswordRequest;
 import com.jonbrix.inventory.auth.dto.LoginRequest;
 import com.jonbrix.inventory.auth.dto.LoginResponse;
-import com.jonbrix.inventory.auth.model.Permission;
-import com.jonbrix.inventory.auth.model.PermissionCatalog;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.auth.service.mfa.TotpService;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
@@ -18,22 +15,24 @@ import com.jonbrix.inventory.shared.exception.UnauthorizedException;
 import com.jonbrix.inventory.shared.security.JwtService;
 import com.jonbrix.inventory.shared.settings.service.SystemSettingsService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Core authentication: credential login (by username, email, or employee code),
+ * the admin-only TOTP second factor, single-active-session enforcement, session
+ * heartbeat/logout, and password changes. The shared rules are delegated to
+ * {@link PasswordPolicy}, {@link RootAdminResolver}, {@link AuthUserMapper}, and
+ * {@link AuditRecorder}.
+ */
 @Service
 @RequiredArgsConstructor
 public class AuthService {
@@ -44,15 +43,29 @@ public class AuthService {
             Pattern.compile("^(?:EMP-?)?(\\d+)$", Pattern.CASE_INSENSITIVE);
 
     private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final TotpService totpService;
     private final SystemSettingsService systemSettingsService;
+    private final PasswordPolicy passwordPolicy;
+    private final RootAdminResolver rootAdminResolver;
+    private final AuthUserMapper authUserMapper;
+    private final AuditRecorder auditRecorder;
 
-    @Value("${app.auth.root-admin-username}")
-    private String rootAdminUsername;
-
+    /**
+     * Authenticates a login request and, on success, opens a single active
+     * session and returns a JWT.
+     *
+     * <p>An admin whose TOTP is enabled must supply a valid code, otherwise the
+     * response is flagged {@code requiresTotp} so the client can prompt for it.
+     * Failed attempts are counted and lock the account after
+     * {@value #MAX_FAILED_ATTEMPTS}. When single-session is enabled, a second
+     * device must pass {@code forceDisconnect} to take over an active session.
+     *
+     * @param request    the credentials, optional TOTP code, and force flag
+     * @param deviceInfo a device identifier (header or User-Agent) for session tracking
+     * @return the access token, session token, and mapped user
+     */
     @Transactional(noRollbackFor = {UnauthorizedException.class, ForbiddenException.class})
     public LoginResponse login(LoginRequest request, String deviceInfo) {
         String identifier = request.getUsername().trim();
@@ -77,8 +90,8 @@ public class AuthService {
             user.setFailedAttempts(0);
         }
 
-        boolean rootAdmin = isRootAdmin(user);
-        boolean adminAccount = isAdminAccount(user, rootAdmin);
+        boolean rootAdmin = rootAdminResolver.isRootAdmin(user);
+        boolean adminAccount = rootAdminResolver.isAdminAccount(user);
 
         // Admin-only Two-Factor Authentication (TOTP) enforcement on login
         if (adminAccount
@@ -129,7 +142,7 @@ public class AuthService {
         user.setLastLoginAt(now);
         userRepository.save(user);
 
-        recordAudit(
+        auditRecorder.recordUserAction(
                 user,
                 "LOGIN",
                 "User '" + user.getUsername() + "' logged into the system"
@@ -141,10 +154,17 @@ public class AuthService {
                 .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
                 .totpEnabled(Boolean.TRUE.equals(user.getTotpEnabled()))
                 .requiresTotp(false)
-                .user(toAuthUserResponse(user, rootAdmin))
+                .user(authUserMapper.toResponse(user))
                 .build();
     }
 
+    /**
+     * Returns the mapped profile of the authenticated user.
+     *
+     * @param username the authenticated username
+     * @throws UnauthorizedException when no such user exists
+     * @throws ForbiddenException    when the account is inactive or locked
+     */
     @Transactional(readOnly = true)
     public AuthUserResponse getCurrentUser(String username) {
         User user = userRepository.findActiveByUsernameIgnoreCase(username)
@@ -157,9 +177,15 @@ public class AuthService {
             throw new ForbiddenException("This account is locked. Please contact your administrator.");
         }
 
-        return toAuthUserResponse(user, isRootAdmin(user));
+        return authUserMapper.toResponse(user);
     }
 
+    /**
+     * Clears the user's active session and records the reason.
+     *
+     * @param username the authenticated username
+     * @param reason   the optional logout reason; defaults to "Manual logout"
+     */
     @Transactional
     public void logout(String username, String reason) {
         User user = userRepository.findActiveByUsernameIgnoreCase(username)
@@ -171,13 +197,19 @@ public class AuthService {
         userRepository.save(user);
 
         String logoutReason = (reason != null && !reason.isBlank()) ? reason.trim() : "Manual logout";
-        recordAudit(
+        auditRecorder.recordUserAction(
                 user,
                 "LOGOUT",
                 "User '" + user.getUsername() + "' logged out of the system (" + logoutReason + ")"
         );
     }
 
+    /**
+     * Refreshes the session's last-active timestamp so the single-session window
+     * stays valid while the user is active.
+     *
+     * @param username the authenticated username
+     */
     @Transactional
     public void heartbeat(String username) {
         User user = userRepository.findActiveByUsernameIgnoreCase(username)
@@ -187,6 +219,15 @@ public class AuthService {
         userRepository.save(user);
     }
 
+    /**
+     * Changes the authenticated user's password, enforcing {@link PasswordPolicy}.
+     * The current password is required unless the user is on a forced first-login
+     * change.
+     *
+     * @param username the authenticated username
+     * @param request  the current, new, and confirmation passwords
+     * @return the updated profile
+     */
     @Transactional
     public AuthUserResponse changePassword(String username, ChangePasswordRequest request) {
         User user = userRepository.findActiveByUsernameIgnoreCase(username)
@@ -210,45 +251,19 @@ public class AuthService {
         }
 
         String newPassword = request.getNewPassword();
-        if (systemSettingsService.isStrongPasswordEnforced()) {
-            validateStrongPassword(newPassword);
-        } else if (newPassword == null || newPassword.length() < 6) {
-            throw new BadRequestException("Password must be at least 6 characters.");
-        }
-
-        if (!newPassword.equals(request.getConfirmPassword())) {
-            throw new BadRequestException("New password and confirmation do not match.");
-        }
-        if (user.getPasswordHash() != null && passwordEncoder.matches(newPassword, user.getPasswordHash())) {
-            throw new BadRequestException("New password must be different from your temporary password.");
-        }
+        passwordPolicy.validateNewPassword(newPassword, request.getConfirmPassword(), user.getPasswordHash());
 
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setMustChangePassword(false);
         User saved = userRepository.save(user);
 
-        recordAudit(
+        auditRecorder.recordUserAction(
                 saved,
                 "CHANGE_PASSWORD",
                 "User '" + saved.getUsername() + "' updated their password"
         );
 
-        return toAuthUserResponse(saved, isRootAdmin(saved));
-    }
-
-    static void validateStrongPassword(String password) {
-        if (password == null || password.length() < 8) {
-            throw new BadRequestException("Password must be at least 8 characters.");
-        }
-        boolean hasUpper = password.chars().anyMatch(Character::isUpperCase);
-        boolean hasLower = password.chars().anyMatch(Character::isLowerCase);
-        boolean hasDigit = password.chars().anyMatch(Character::isDigit);
-        boolean hasSpecial = password.chars().anyMatch(ch -> !Character.isLetterOrDigit(ch));
-        if (!hasUpper || !hasLower || !hasDigit || !hasSpecial) {
-            throw new BadRequestException(
-                    "Password must include uppercase, lowercase, number, and special character."
-            );
-        }
+        return authUserMapper.toResponse(saved);
     }
 
     private Optional<User> findUserByIdentifier(String identifier) {
@@ -288,14 +303,14 @@ public class AuthService {
             user.setSessionLastActive(null);
             user.setSessionDeviceInfo(null);
             userRepository.save(user);
-            recordAudit(
+            auditRecorder.recordUserAction(
                     user,
                     "ACCOUNT_LOCKOUT",
                     "Account locked after " + nextAttempts + " failed login attempts."
             );
         } else {
             userRepository.save(user);
-            recordAudit(
+            auditRecorder.recordUserAction(
                     user,
                     "FAILED_LOGIN",
                     "Failed login attempt (" + nextAttempts + "/" + MAX_FAILED_ATTEMPTS + ")"
@@ -303,68 +318,7 @@ public class AuthService {
         }
     }
 
-    boolean isRootAdmin(User user) {
-        if (user.getUsername() == null || rootAdminUsername == null || rootAdminUsername.isBlank()) {
-            return false;
-        }
-        String uname = user.getUsername().trim().toLowerCase();
-        String configuredRoot = rootAdminUsername.trim().toLowerCase();
-        return uname.equals(configuredRoot);
-    }
-
-    boolean isAdminAccount(User user, boolean rootAdmin) {
-        return rootAdmin
-                || (user.getRole() != null && "Administrator".equalsIgnoreCase(user.getRole().getRoleName()));
-    }
-
     private String normalizeDeviceInfo(String deviceInfo) {
         return deviceInfo == null ? "" : deviceInfo.trim();
-    }
-
-    private void recordAudit(User user, String action, String details) {
-        AuditLog log = AuditLog.builder()
-                .user(user)
-                .action(action)
-                .entityType("user")
-                .entityId(user.getUserId())
-                .details(details)
-                .build();
-        auditLogRepository.save(log);
-    }
-
-    AuthUserResponse toAuthUserResponse(User user, boolean rootAdmin) {
-        boolean isSystemAdmin = isAdminAccount(user, rootAdmin);
-
-        Map<String, List<String>> permissionsMap;
-        if (isSystemAdmin) {
-            permissionsMap = PermissionCatalog.buildFullPermissionsMap();
-        } else {
-            permissionsMap = new LinkedHashMap<>();
-            if (user.getRole() != null && user.getRole().getPermissions() != null) {
-                for (Permission permission : user.getRole().getPermissions()) {
-                    if (!PermissionCatalog.isCanonical(permission.getModuleName(), permission.getActionName())) {
-                        continue;
-                    }
-                    permissionsMap
-                            .computeIfAbsent(permission.getModuleName(), k -> new ArrayList<>())
-                            .add(permission.getActionName());
-                }
-            }
-        }
-
-        return AuthUserResponse.builder()
-                .userId(user.getUserId())
-                .username(user.getUsername())
-                .fullName(user.getFullName())
-                .employeeCode(user.getEmployeeCode())
-                .email(user.getEmail())
-                .address(user.getAddress())
-                .role(user.getRole() != null ? user.getRole().getRoleName() : null)
-                .avatarUrl(user.getAvatarUrl())
-                .isRootAdmin(rootAdmin)
-                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
-                .totpEnabled(Boolean.TRUE.equals(user.getTotpEnabled()))
-                .permissions(permissionsMap)
-                .build();
     }
 }
