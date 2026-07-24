@@ -27,8 +27,7 @@ public interface ProductPriceHistoryRepository extends JpaRepository<ProductPric
                     WHERE h.product.productId = :productId
                     """
     )
-    /** Returns a paginated history of price changes for a product. */
-    public Page<ProductPriceHistory> findPageByProductId(
+    Page<ProductPriceHistory> findPageByProductId(
             @Param("productId") Long productId,
             Pageable pageable
     );
