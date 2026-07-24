@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 
 class AnalyticsModelStatus(BaseModel):
+    """Execution metadata and freshness status for a cached analytics model."""
+
     model_key: str
     status: str
     engine: str
@@ -17,11 +19,15 @@ class AnalyticsModelStatus(BaseModel):
 
 
 class AnalyticsModelStatusGroupResponse(BaseModel):
+    """Grouped status payload covering both sales forecast and stock prediction models."""
+
     forecast_30d: AnalyticsModelStatus
     stock_prediction: AnalyticsModelStatus
 
 
 class ForecastSeriesPoint(BaseModel):
+    """Single daily observation or forecast point in the sales revenue time series."""
+
     date: str
     actual_sales: Optional[float] = None
     forecast_sales: float
@@ -37,6 +43,8 @@ class ForecastSeriesPoint(BaseModel):
 
 
 class ProductForecastItem(BaseModel):
+    """Projected 30-day unit demand and reorder guidance for an active physical product."""
+
     product_id: int
     sku: str = ""
     product_name: str
@@ -49,6 +57,8 @@ class ProductForecastItem(BaseModel):
 
 
 class SalesForecastResponse(BaseModel):
+    """Full response contract returned by ``GET /api/forecasting/sales``."""
+
     next_period_forecast: Optional[float] = None
     forecast_accuracy: Optional[float] = None
     trend_direction: str = "flat"
@@ -60,6 +70,8 @@ class SalesForecastResponse(BaseModel):
 
 
 class StockRiskStats(BaseModel):
+    """Aggregate count of products per stockout risk tier."""
+
     high_risk: int = 0
     medium_risk: int = 0
     low_risk: int = 0
@@ -67,6 +79,8 @@ class StockRiskStats(BaseModel):
 
 
 class StockRiskAnalysisPoint(BaseModel):
+    """Scatter-plot datum comparing stockout horizon against projected demand."""
+
     product_name: str
     days_to_stockout: Optional[float] = None
     predicted_demand_30d: float
@@ -75,6 +89,8 @@ class StockRiskAnalysisPoint(BaseModel):
 
 
 class StockHorizonPrediction(BaseModel):
+    """Projected 7/14/30-day inventory balances and recommended reorder quantity."""
+
     product_id: int
     sku: str = ""
     product_name: str
@@ -92,6 +108,8 @@ class StockHorizonPrediction(BaseModel):
 
 
 class CriticalStockItem(BaseModel):
+    """Compact watchlist entry for out-of-stock or soon-to-stockout products."""
+
     product_id: int
     product_name: str
     days_to_stockout: float
@@ -99,6 +117,8 @@ class CriticalStockItem(BaseModel):
 
 
 class StockPredictionResponse(BaseModel):
+    """Full response contract returned by ``GET /api/forecasting/stock-prediction``."""
+
     risk_stats: StockRiskStats
     risk_analysis: List[StockRiskAnalysisPoint] = []
     horizon_predictions: List[StockHorizonPrediction] = []
@@ -109,5 +129,7 @@ class StockPredictionResponse(BaseModel):
 
 
 class AnalyticsRetrainResponse(BaseModel):
+    """Outcome summary returned by ``POST /api/forecasting/retrain``."""
+
     ok: bool
     message: str

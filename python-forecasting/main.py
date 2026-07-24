@@ -69,6 +69,7 @@ def _prewarm_cache() -> None:
 
 @app.on_event("startup")
 def on_startup():
+    """Verify PostgreSQL connectivity and trigger background cache warm-up."""
     try:
         verify_database_connection()
     except Exception as e:
@@ -79,6 +80,11 @@ def on_startup():
 
 @app.get("/health")
 def health():
+    """Return a lightweight liveness check for the Spring Boot proxy manager.
+
+    Returns:
+        dict: Service status indicator and identifier.
+    """
     return {"status": "ok", "service": "jonbrix-python-forecasting"}
 
 
@@ -87,6 +93,15 @@ def get_sales_forecast(
     days: int = Query(90, ge=7, le=365),
     use_cache: bool = Query(True),
 ) -> SalesForecastResponse:
+    """Return historical daily revenue plus a 30-day Prophet forecast.
+
+    Args:
+        days: Number of historical days to include in the response window (7–365).
+        use_cache: When ``True``, serve the cached 365-day forecast sliced to ``days``.
+
+    Returns:
+        SalesForecastResponse: Revenue forecast series, accuracy, and product demand.
+    """
     conn = get_connection()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -120,6 +135,14 @@ def get_sales_forecast(
 
 @app.get("/api/forecasting/stock-prediction", response_model=StockPredictionResponse)
 def get_stock_prediction(use_cache: bool = Query(True)) -> StockPredictionResponse:
+    """Return hybrid Prophet + velocity stockout risk predictions for active products.
+
+    Args:
+        use_cache: When ``True``, return the cached prediction payload if ready.
+
+    Returns:
+        StockPredictionResponse: Risk counts, horizon projections, and critical watchlist.
+    """
     conn = get_connection()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -150,6 +173,11 @@ def get_stock_prediction(use_cache: bool = Query(True)) -> StockPredictionRespon
 
 @app.get("/api/forecasting/model-status", response_model=AnalyticsModelStatusGroupResponse)
 def get_model_status() -> AnalyticsModelStatusGroupResponse:
+    """Fetch the latest training status metadata for all forecasting models.
+
+    Returns:
+        AnalyticsModelStatusGroupResponse: Status details for sales and stock models.
+    """
     conn = get_connection()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -160,12 +188,22 @@ def get_model_status() -> AnalyticsModelStatusGroupResponse:
 
 @app.post("/api/forecasting/retrain", response_model=AnalyticsRetrainResponse)
 def retrain_models() -> AnalyticsRetrainResponse:
+    """Retrain both forecasting models and persist refreshed payloads to cache.
+
+    Returns:
+        AnalyticsRetrainResponse: Success flag and human-readable status message.
+    """
     ok, msg = run_retrain_all()
     return AnalyticsRetrainResponse(ok=ok, message=msg)
 
 
 @app.post("/api/forecasting/clear-cache")
 def clear_cache():
+    """Mark all cached analytics model entries as stale.
+
+    Returns:
+        dict: Confirmation flag and status message.
+    """
     mark_cache_stale()
     return {"ok": True, "message": "Forecasting cache marked stale."}
 

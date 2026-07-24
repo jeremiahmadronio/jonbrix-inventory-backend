@@ -27,6 +27,17 @@ if _LOCAL_ENV.exists():
 
 
 def _parse_db_params() -> dict:
+    """Parse PostgreSQL connection parameters from environment variables.
+
+    Supports both standard ``postgresql://`` URLs and Spring Boot JDBC URLs
+    (``jdbc:postgresql://...``).
+
+    Returns:
+        dict: Keyword arguments compatible with ``psycopg2.connect``.
+
+    Raises:
+        RuntimeError: If ``DB_URL`` is missing or does not include a database name.
+    """
     raw_url = (os.getenv("DB_URL") or "").strip()
     username = (os.getenv("DB_USERNAME") or "").strip()
     password = os.getenv("DB_PASSWORD") or ""
@@ -53,11 +64,21 @@ def _parse_db_params() -> dict:
 
 
 def get_connection():
+    """Open a new PostgreSQL connection using the parsed environment config.
+
+    Returns:
+        psycopg2.extensions.connection: Active database connection.
+    """
     params = _parse_db_params()
     return psycopg2.connect(**params)
 
 
 def verify_database_connection() -> None:
+    """Execute a lightweight ``SELECT 1`` probe to verify database reachability.
+
+    Raises:
+        Exception: Propagates connection or query errors from psycopg2.
+    """
     conn = get_connection()
     try:
         with conn.cursor() as cur:
