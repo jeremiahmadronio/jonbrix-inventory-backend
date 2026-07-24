@@ -17,6 +17,11 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * Read-only audit-log queries: the dashboard-style summary aggregates, the
+ * filtered and paged log listing, and a single record's details. Audit entries
+ * are written by {@link AuditRecorder}; this service only reads them.
+ */
 @Service
 @RequiredArgsConstructor
 public class AuditLogService {
@@ -25,6 +30,7 @@ public class AuditLogService {
 
     private final AuditLogRepository auditLogRepository;
 
+    /** Returns KPI aggregates: totals, today's events, unique users and filter facets. */
     @Transactional(readOnly = true)
     public AuditLogSummaryResponse getSummary() {
         OffsetDateTime startOfToday = LocalDate.now(MANILA_OFFSET)
@@ -41,6 +47,7 @@ public class AuditLogService {
                 .build();
     }
 
+    /** Lists audit logs with pagination and optional action/entity/date/search filters. */
     @Transactional(readOnly = true)
     public PagedResponse<AuditLogItemResponse> listLogs(
             int page,
@@ -66,59 +73,76 @@ public class AuditLogService {
 
         List<AuditLogItemResponse> filtered = auditLogRepository.findAllWithUserOrderByCreatedAtDesc()
                 .stream()
-                .filter(log -> {
-                    if (actionFilter != null
-                            && (log.getAction() == null || !log.getAction().equalsIgnoreCase(actionFilter))) {
-                        return false;
-                    }
-                    if (entityFilter != null
-                            && (log.getEntityType() == null || !log.getEntityType().equalsIgnoreCase(entityFilter))) {
-                        return false;
-                    }
-                    if (fromTs != null && (log.getCreatedAt() == null || log.getCreatedAt().isBefore(fromTs))) {
-                        return false;
-                    }
-                    if (toTs != null && (log.getCreatedAt() == null || !log.getCreatedAt().isBefore(toTs))) {
-                        return false;
-                    }
-                    return true;
-                })
+                .filter(log -> matchesFilters(log, actionFilter, entityFilter, fromTs, toTs))
                 .map(this::toItemResponse)
-                .filter(item -> {
-                    if (query.isEmpty()) return true;
-                    String hay = (
-                            safeLower(item.getLogCode()) + " " +
-                            safeLower(item.getFullName()) + " " +
-                            safeLower(item.getUsername()) + " " +
-                            safeLower(item.getRoleName()) + " " +
-                            safeLower(item.getAction()) + " " +
-                            safeLower(item.getEntityType()) + " " +
-                            safeLower(item.getDetails())
-                    );
-                    return hay.contains(query);
-                })
+                .filter(item -> matchesSearch(item, query))
                 .toList();
 
-        int totalItems = filtered.size();
-        int totalPages = Math.max(1, (int) Math.ceil((double) totalItems / safeSize));
-        int fromIdx = Math.min((safePage - 1) * safeSize, totalItems);
-        int toIdx = Math.min(fromIdx + safeSize, totalItems);
-        List<AuditLogItemResponse> pageItems = filtered.subList(fromIdx, toIdx);
-
-        return PagedResponse.<AuditLogItemResponse>builder()
-                .items(pageItems)
-                .page(safePage)
-                .size(safeSize)
-                .totalItems(totalItems)
-                .totalPages(totalPages)
-                .build();
+        return paginate(filtered, safePage, safeSize);
     }
 
+    /** Returns the details of a single audit log record. */
     @Transactional(readOnly = true)
     public AuditLogItemResponse getLogDetails(Long logId) {
         AuditLog log = auditLogRepository.findByIdWithUser(logId)
                 .orElseThrow(() -> new ResourceNotFoundException("Audit log record not found."));
         return toItemResponse(log);
+    }
+
+    private boolean matchesFilters(
+            AuditLog log,
+            String actionFilter,
+            String entityFilter,
+            OffsetDateTime fromTs,
+            OffsetDateTime toTs
+    ) {
+        if (actionFilter != null
+                && (log.getAction() == null || !log.getAction().equalsIgnoreCase(actionFilter))) {
+            return false;
+        }
+        if (entityFilter != null
+                && (log.getEntityType() == null || !log.getEntityType().equalsIgnoreCase(entityFilter))) {
+            return false;
+        }
+        if (fromTs != null && (log.getCreatedAt() == null || log.getCreatedAt().isBefore(fromTs))) {
+            return false;
+        }
+        if (toTs != null && (log.getCreatedAt() == null || !log.getCreatedAt().isBefore(toTs))) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean matchesSearch(AuditLogItemResponse item, String query) {
+        if (query.isEmpty()) {
+            return true;
+        }
+        String hay = (
+                safeLower(item.getLogCode()) + " " +
+                safeLower(item.getFullName()) + " " +
+                safeLower(item.getUsername()) + " " +
+                safeLower(item.getRoleName()) + " " +
+                safeLower(item.getAction()) + " " +
+                safeLower(item.getEntityType()) + " " +
+                safeLower(item.getDetails())
+        );
+        return hay.contains(query);
+    }
+
+    private PagedResponse<AuditLogItemResponse> paginate(List<AuditLogItemResponse> items, int page, int size) {
+        int totalItems = items.size();
+        int totalPages = Math.max(1, (int) Math.ceil((double) totalItems / size));
+        int fromIdx = Math.min((page - 1) * size, totalItems);
+        int toIdx = Math.min(fromIdx + size, totalItems);
+        List<AuditLogItemResponse> pageItems = items.subList(fromIdx, toIdx);
+
+        return PagedResponse.<AuditLogItemResponse>builder()
+                .items(pageItems)
+                .page(page)
+                .size(size)
+                .totalItems(totalItems)
+                .totalPages(totalPages)
+                .build();
     }
 
     private AuditLogItemResponse toItemResponse(AuditLog log) {

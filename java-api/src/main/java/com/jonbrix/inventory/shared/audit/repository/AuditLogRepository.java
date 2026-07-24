@@ -12,6 +12,11 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link AuditLog}. Provides paged recent-activity
+ * lookups (global and per-user) with user/role eagerly fetched, a single-record
+ * detail lookup, and the aggregate counts/facets that back the audit dashboard.
+ */
 @Repository
 public interface AuditLogRepository
         extends JpaRepository<AuditLog, Long>, JpaSpecificationExecutor<AuditLog> {

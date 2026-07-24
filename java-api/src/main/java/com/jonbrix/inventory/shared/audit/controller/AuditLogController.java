@@ -16,6 +16,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 
+/**
+ * REST endpoints for browsing the audit trail: KPI summary, the filtered and
+ * paged log listing, and a single record's details. All work is delegated to
+ * {@link AuditLogService}.
+ */
 @RestController
 @RequestMapping("/api/audit-logs")
 @RequiredArgsConstructor
@@ -23,11 +28,13 @@ public class AuditLogController {
 
     private final AuditLogService auditLogService;
 
+    /** Returns the audit-log KPI summary. */
     @GetMapping("/summary")
     public ResponseEntity<ApiResponse<AuditLogSummaryResponse>> getSummary() {
         return ResponseEntity.ok(ApiResponse.ok(auditLogService.getSummary()));
     }
 
+    /** Lists audit logs with pagination and optional filters. */
     @GetMapping
     public ResponseEntity<ApiResponse<PagedResponse<AuditLogItemResponse>>> listLogs(
             @RequestParam(defaultValue = "1") int page,
@@ -43,6 +50,7 @@ public class AuditLogController {
         ));
     }
 
+    /** Returns the details of a single audit log record. */
     @GetMapping("/{logId}")
     public ResponseEntity<ApiResponse<AuditLogItemResponse>> getLogDetails(
             @PathVariable Long logId
