@@ -1,9 +1,6 @@
 package com.jonbrix.inventory.shared.settings.service;
 
-import com.jonbrix.inventory.auth.model.User;
-import com.jonbrix.inventory.auth.repository.UserRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
 import com.jonbrix.inventory.shared.settings.dto.SystemSettingsResponse;
 import com.jonbrix.inventory.shared.settings.dto.UpdateSystemSettingsRequest;
@@ -17,6 +14,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Reads and writes the persisted system settings (store, POS, notifications and
+ * security). Only the Root Administrator may update them, and each change is
+ * audited through the shared {@link AuditRecorder}.
+ */
 @Service
 @RequiredArgsConstructor
 public class SystemSettingsService {
@@ -49,12 +51,12 @@ public class SystemSettingsService {
     private static final int DEFAULT_SESSION_TIMEOUT = 30;
 
     private final SystemSettingRepository systemSettingRepository;
-    private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
 
     @Value("${app.auth.root-admin-username}")
     private String rootAdminUsername;
 
+    /** Returns the effective system settings, falling back to defaults for unset keys. */
     @Transactional(readOnly = true)
     public SystemSettingsResponse getSettings() {
         Map<String, String> values = loadAllAsMap();
@@ -78,6 +80,10 @@ public class SystemSettingsService {
                 .build();
     }
 
+    /**
+     * Applies the provided system settings on behalf of the Root Administrator and
+     * returns the saved result. Only non-null request fields are written.
+     */
     @Transactional
     public SystemSettingsResponse updateSettings(String actorUsername, UpdateSystemSettingsRequest req) {
         if (actorUsername == null
@@ -86,6 +92,34 @@ public class SystemSettingsService {
             throw new ForbiddenException("Only the Root Administrator can modify system settings.");
         }
 
+        applyStoreSettings(req);
+        applyPosSettings(req);
+        applyNotificationSettings(req);
+        applySecuritySettings(req);
+
+        auditRecorder.recordByActor(actorUsername, "UPDATE_SETTINGS", "system_settings", null,
+                "User '" + actorUsername.trim() + "' updated system settings");
+
+        return getSettings();
+    }
+
+    /** Returns whether a single active session per account is enforced (default true). */
+    @Transactional(readOnly = true)
+    public boolean isSingleSessionEnabled() {
+        return systemSettingRepository.findById(KEY_SECURITY_SINGLE_SESSION)
+                .map(s -> Boolean.parseBoolean(s.getSettingValue()))
+                .orElse(true);
+    }
+
+    /** Returns whether strong password complexity is enforced (default true). */
+    @Transactional(readOnly = true)
+    public boolean isStrongPasswordEnforced() {
+        return systemSettingRepository.findById(KEY_SECURITY_STRONG_PASSWORD)
+                .map(s -> Boolean.parseBoolean(s.getSettingValue()))
+                .orElse(true);
+    }
+
+    private void applyStoreSettings(UpdateSystemSettingsRequest req) {
         if (req.getStoreName() != null) {
             upsert(KEY_STORE_NAME, req.getStoreName().trim(), "Store display name for receipts and reports");
         }
@@ -98,7 +132,9 @@ public class SystemSettingsService {
         if (req.getTimezone() != null && !req.getTimezone().isBlank()) {
             upsert(KEY_TIMEZONE, req.getTimezone().trim(), "Store timezone");
         }
+    }
 
+    private void applyPosSettings(UpdateSystemSettingsRequest req) {
         if (req.getTaxRate() != null) {
             upsert(KEY_POS_TAX_RATE, String.valueOf(req.getTaxRate()), "Default POS tax percentage");
         }
@@ -111,7 +147,9 @@ public class SystemSettingsService {
         if (req.getWarnLowStockPos() != null) {
             upsert(KEY_POS_WARN_LOW_STOCK, String.valueOf(req.getWarnLowStockPos()), "Highlight low-stock items in POS");
         }
+    }
 
+    private void applyNotificationSettings(UpdateSystemSettingsRequest req) {
         if (req.getNotifyLowStock() != null) {
             upsert(KEY_NOTIFY_LOW_STOCK, String.valueOf(req.getNotifyLowStock()), "Enable low-stock alerts");
         }
@@ -124,7 +162,9 @@ public class SystemSettingsService {
         if (req.getNotifySecurity() != null) {
             upsert(KEY_NOTIFY_SECURITY, String.valueOf(req.getNotifySecurity()), "Enable security alerts");
         }
+    }
 
+    private void applySecuritySettings(UpdateSystemSettingsRequest req) {
         if (req.getSessionTimeoutMinutes() != null) {
             upsert(KEY_SECURITY_TIMEOUT, String.valueOf(req.getSessionTimeoutMinutes()), "Idle session timeout in minutes");
         }
@@ -134,36 +174,6 @@ public class SystemSettingsService {
         if (req.getEnforceStrongPassword() != null) {
             upsert(KEY_SECURITY_STRONG_PASSWORD, String.valueOf(req.getEnforceStrongPassword()), "Enforce strong password complexity");
         }
-
-        if (actorUsername != null && !actorUsername.isBlank()) {
-            User actor = userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
-            if (actor != null) {
-                AuditLog log = AuditLog.builder()
-                        .user(actor)
-                        .action("UPDATE_SETTINGS")
-                        .entityType("system_settings")
-                        .entityId(null)
-                        .details("User '" + actor.getUsername() + "' updated system settings")
-                        .build();
-                auditLogRepository.save(log);
-            }
-        }
-
-        return getSettings();
-    }
-
-    @Transactional(readOnly = true)
-    public boolean isSingleSessionEnabled() {
-        return systemSettingRepository.findById(KEY_SECURITY_SINGLE_SESSION)
-                .map(s -> Boolean.parseBoolean(s.getSettingValue()))
-                .orElse(true);
-    }
-
-    @Transactional(readOnly = true)
-    public boolean isStrongPasswordEnforced() {
-        return systemSettingRepository.findById(KEY_SECURITY_STRONG_PASSWORD)
-                .map(s -> Boolean.parseBoolean(s.getSettingValue()))
-                .orElse(true);
     }
 
     private void upsert(String key, String value, String description) {

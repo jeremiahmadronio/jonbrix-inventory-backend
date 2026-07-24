@@ -14,6 +14,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * REST endpoints for reading and updating the system settings. All work is
+ * delegated to {@link SystemSettingsService}.
+ */
 @RestController
 @RequestMapping("/api/settings")
 @RequiredArgsConstructor
@@ -21,11 +25,13 @@ public class SystemSettingsController {
 
     private final SystemSettingsService systemSettingsService;
 
+    /** Returns the current system settings. */
     @GetMapping("/system")
     public ResponseEntity<ApiResponse<SystemSettingsResponse>> getSystemSettings() {
         return ResponseEntity.ok(ApiResponse.ok(systemSettingsService.getSettings()));
     }
 
+    /** Updates the system settings (Root Administrator only). */
     @PutMapping("/system")
     public ResponseEntity<ApiResponse<SystemSettingsResponse>> updateSystemSettings(
             Authentication authentication,
