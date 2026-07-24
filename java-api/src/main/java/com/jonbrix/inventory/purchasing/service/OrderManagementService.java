@@ -11,24 +11,17 @@ import com.jonbrix.inventory.inventory.model.InventoryStockEvent;
 import com.jonbrix.inventory.inventory.repository.InventoryRepository;
 import com.jonbrix.inventory.inventory.repository.InventoryStockEventRepository;
 import com.jonbrix.inventory.purchasing.dto.CreatePurchaseOrderRequest;
-import com.jonbrix.inventory.purchasing.dto.CustomerReturnRowResponse;
 import com.jonbrix.inventory.purchasing.dto.OrdersKpiResponse;
 import com.jonbrix.inventory.purchasing.dto.PurchaseOrderDetailsResponse;
 import com.jonbrix.inventory.purchasing.dto.PurchaseOrderItemResponse;
 import com.jonbrix.inventory.purchasing.dto.PurchaseOrderRowResponse;
-import com.jonbrix.inventory.purchasing.dto.SupplierReturnRowResponse;
 import com.jonbrix.inventory.purchasing.dto.VoidPurchaseOrderRequest;
 import com.jonbrix.inventory.purchasing.model.PurchaseOrder;
 import com.jonbrix.inventory.purchasing.model.PurchaseOrderItem;
 import com.jonbrix.inventory.purchasing.repository.PurchaseOrderRepository;
-import com.jonbrix.inventory.returns.model.CustomerReturn;
-import com.jonbrix.inventory.returns.model.CustomerReturnItem;
-import com.jonbrix.inventory.returns.model.SupplierReturn;
-import com.jonbrix.inventory.returns.model.SupplierReturnItem;
 import com.jonbrix.inventory.returns.repository.CustomerReturnRepository;
 import com.jonbrix.inventory.returns.repository.SupplierReturnRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
@@ -52,9 +45,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Manages purchase orders: the KPI summary, paginated listing, order details, and
+ * the create / receive (stock intake) / void / archive / trash lifecycle. Returns
+ * browsing lives in {@link ReturnsQueryService}.
+ */
 @Service
 @RequiredArgsConstructor
 public class OrderManagementService {
+
+    /** Store operating timezone, used when filtering by date. */
+    private static final ZoneOffset STORE_OFFSET = ZoneOffset.ofHours(8);
 
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final SupplierReturnRepository supplierReturnRepository;
@@ -64,8 +65,9 @@ public class OrderManagementService {
     private final InventoryRepository inventoryRepository;
     private final InventoryStockEventRepository stockEventRepository;
     private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
 
+    /** Returns the orders KPI summary: order, supplier-return, and customer-return counts. */
     @Transactional(readOnly = true)
     public OrdersKpiResponse getKpiSummary() {
         return OrdersKpiResponse.builder()
@@ -77,6 +79,18 @@ public class OrderManagementService {
                 .build();
     }
 
+    /**
+     * Lists purchase orders with pagination and optional status/supplier/date/search filters.
+     *
+     * @param page       1-based page number
+     * @param size       page size (capped at 100)
+     * @param status     optional status filter
+     * @param supplierId optional supplier filter
+     * @param fromDate   optional inclusive lower bound on creation date
+     * @param toDate     optional inclusive upper bound on creation date
+     * @param search     optional free-text filter on order code/supplier/status
+     * @return the paged purchase-order rows
+     */
     @Transactional(readOnly = true)
     public PagedResponse<PurchaseOrderRowResponse> listPurchaseOrders(
             int page,
@@ -106,11 +120,11 @@ public class OrderManagementService {
                 predicates.add(cb.equal(supplier.get("supplierId"), supplierId));
             }
             if (fromDate != null) {
-                OffsetDateTime start = fromDate.atStartOfDay().atOffset(ZoneOffset.ofHours(8));
+                OffsetDateTime start = fromDate.atStartOfDay().atOffset(STORE_OFFSET);
                 predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), start));
             }
             if (toDate != null) {
-                OffsetDateTime end = toDate.plusDays(1).atStartOfDay().atOffset(ZoneOffset.ofHours(8));
+                OffsetDateTime end = toDate.plusDays(1).atStartOfDay().atOffset(STORE_OFFSET);
                 predicates.add(cb.lessThan(root.get("createdAt"), end));
             }
             if (!query.isEmpty()) {
@@ -144,200 +158,7 @@ public class OrderManagementService {
                 .build();
     }
 
-    @Transactional(readOnly = true)
-    public PagedResponse<SupplierReturnRowResponse> listSupplierReturns(
-            int page,
-            int size,
-            String status,
-            Long supplierId,
-            LocalDate fromDate,
-            LocalDate toDate,
-            String search
-    ) {
-        int safePage = Math.max(1, page);
-        int safeSize = Math.min(Math.max(1, size), 100);
-        String statusFilter = normalizeFilter(status);
-        String query = search == null ? "" : search.trim().toLowerCase();
-
-        Specification<SupplierReturn> spec = (root, cq, cb) -> {
-            Join<SupplierReturn, Supplier> supplier = root.join("supplier");
-            List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.isNull(root.get("deletedAt")));
-            predicates.add(cb.isNull(root.get("purgedAt")));
-            predicates.add(cb.notEqual(root.get("status"), "Archived"));
-
-            if (statusFilter != null) {
-                predicates.add(cb.equal(cb.lower(root.get("status")), statusFilter.toLowerCase()));
-            }
-            if (supplierId != null) {
-                predicates.add(cb.equal(supplier.get("supplierId"), supplierId));
-            }
-            if (fromDate != null) {
-                OffsetDateTime start = fromDate.atStartOfDay().atOffset(ZoneOffset.ofHours(8));
-                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), start));
-            }
-            if (toDate != null) {
-                OffsetDateTime end = toDate.plusDays(1).atStartOfDay().atOffset(ZoneOffset.ofHours(8));
-                predicates.add(cb.lessThan(root.get("createdAt"), end));
-            }
-            if (!query.isEmpty()) {
-                String pattern = "%" + query + "%";
-                predicates.add(cb.or(
-                        cb.like(cb.lower(supplier.get("supplierName")), pattern),
-                        cb.like(cb.lower(root.get("status")), pattern)
-                ));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
-
-        PageRequest pageable = PageRequest.of(
-                safePage - 1,
-                safeSize,
-                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("returnId"))
-        );
-
-        Page<SupplierReturn> result = supplierReturnRepository.findAll(spec, pageable);
-        List<SupplierReturnRowResponse> items = result.getContent().stream()
-                .map(this::toSupplierReturnRow)
-                .toList();
-
-        return PagedResponse.<SupplierReturnRowResponse>builder()
-                .items(items)
-                .page(safePage)
-                .size(safeSize)
-                .totalItems(result.getTotalElements())
-                .totalPages(Math.max(1, result.getTotalPages()))
-                .build();
-    }
-
-    @Transactional(readOnly = true)
-    public PagedResponse<CustomerReturnRowResponse> listCustomerReturns(
-            int page,
-            int size,
-            String status,
-            LocalDate fromDate,
-            LocalDate toDate,
-            String search
-    ) {
-        int safePage = Math.max(1, page);
-        int safeSize = Math.min(Math.max(1, size), 100);
-        String statusFilter = normalizeFilter(status);
-        String query = search == null ? "" : search.trim().toLowerCase();
-
-        Specification<CustomerReturn> spec = (root, cq, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.isNull(root.get("deletedAt")));
-            predicates.add(cb.isNull(root.get("purgedAt")));
-            predicates.add(cb.notEqual(root.get("status"), "Archived"));
-
-            if (statusFilter != null) {
-                predicates.add(cb.equal(cb.lower(root.get("status")), statusFilter.toLowerCase()));
-            }
-            if (fromDate != null) {
-                predicates.add(cb.greaterThanOrEqualTo(root.get("returnDate"), fromDate));
-            }
-            if (toDate != null) {
-                predicates.add(cb.lessThanOrEqualTo(root.get("returnDate"), toDate));
-            }
-            if (!query.isEmpty()) {
-                String pattern = "%" + query + "%";
-                predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("rmaNumber")), pattern),
-                        cb.like(cb.lower(root.get("returnType")), pattern),
-                        cb.like(cb.lower(root.get("status")), pattern)
-                ));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
-
-        PageRequest pageable = PageRequest.of(
-                safePage - 1,
-                safeSize,
-                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("returnId"))
-        );
-
-        Page<CustomerReturn> result = customerReturnRepository.findAll(spec, pageable);
-        List<CustomerReturnRowResponse> items = result.getContent().stream()
-                .map(this::toCustomerReturnRow)
-                .toList();
-
-        return PagedResponse.<CustomerReturnRowResponse>builder()
-                .items(items)
-                .page(safePage)
-                .size(safeSize)
-                .totalItems(result.getTotalElements())
-                .totalPages(Math.max(1, result.getTotalPages()))
-                .build();
-    }
-
-    private PurchaseOrderRowResponse toOrderRow(PurchaseOrder order) {
-        int totalItems = 0;
-        BigDecimal totalAmount = BigDecimal.ZERO;
-        for (PurchaseOrderItem item : order.getItems()) {
-            int qty = item.getQuantity() != null ? item.getQuantity() : 0;
-            totalItems += qty;
-            if (item.getUnitPrice() != null) {
-                totalAmount = totalAmount.add(item.getUnitPrice().multiply(BigDecimal.valueOf(qty)));
-            }
-        }
-        return PurchaseOrderRowResponse.builder()
-                .orderId(order.getOrderId())
-                .orderCode(order.getOrderCode())
-                .supplierId(order.getSupplier().getSupplierId())
-                .supplierName(order.getSupplier().getSupplierName())
-                .createdAt(order.getCreatedAt())
-                .expectedDelivery(order.getExpectedDelivery())
-                .totalItems(totalItems)
-                .totalAmount(totalAmount)
-                .status(order.getStatus())
-                .build();
-    }
-
-    private SupplierReturnRowResponse toSupplierReturnRow(SupplierReturn sr) {
-        int totalItems = 0;
-        for (SupplierReturnItem item : sr.getItems()) {
-            totalItems += item.getQuantity() != null ? item.getQuantity() : 0;
-        }
-        return SupplierReturnRowResponse.builder()
-                .returnId(sr.getReturnId())
-                .returnCode(String.format("SR-%06d", sr.getReturnId()))
-                .supplierId(sr.getSupplier().getSupplierId())
-                .supplierName(sr.getSupplier().getSupplierName())
-                .totalItems(totalItems)
-                .reason(sr.getReason())
-                .status(sr.getStatus())
-                .createdAt(sr.getCreatedAt())
-                .build();
-    }
-
-    private CustomerReturnRowResponse toCustomerReturnRow(CustomerReturn cr) {
-        int totalItems = 0;
-        for (CustomerReturnItem item : cr.getItems()) {
-            totalItems += item.getQuantity() != null ? item.getQuantity() : 0;
-        }
-        String invoiceNumber = cr.getSale() != null && cr.getSale().getInvoiceId() != null
-                ? String.format("INV-%06d", cr.getSale().getInvoiceId())
-                : "—";
-        return CustomerReturnRowResponse.builder()
-                .returnId(cr.getReturnId())
-                .rmaNumber(cr.getRmaNumber())
-                .invoiceNumber(invoiceNumber)
-                .returnDate(cr.getReturnDate())
-                .returnType(cr.getReturnType())
-                .totalItems(totalItems)
-                .refundAmount(cr.getRefundAmount())
-                .status(cr.getStatus())
-                .createdAt(cr.getCreatedAt())
-                .build();
-    }
-
-    private String normalizeFilter(String raw) {
-        if (raw == null || raw.isBlank() || "ALL".equalsIgnoreCase(raw.trim())) {
-            return null;
-        }
-        return raw.trim();
-    }
-
+    /** Returns a purchase order's full details with its items. */
     @Transactional(readOnly = true)
     public PurchaseOrderDetailsResponse getPurchaseOrderDetails(Long orderId) {
         PurchaseOrder order = purchaseOrderRepository.findActiveByIdWithRelations(orderId)
@@ -345,6 +166,14 @@ public class OrderManagementService {
         return toOrderDetails(order);
     }
 
+    /**
+     * Creates a purchase order after validating the supplier and each product line
+     * (no duplicates, orderable, belongs to the supplier).
+     *
+     * @param request       the order to create
+     * @param actorUsername the acting user, resolved for the order and audit log
+     * @return the created order's details
+     */
     @Transactional
     public PurchaseOrderDetailsResponse createPurchaseOrder(
             CreatePurchaseOrderRequest request,
@@ -413,12 +242,20 @@ public class OrderManagementService {
         }
 
         PurchaseOrder saved = purchaseOrderRepository.save(order);
-        recordAudit(actor, "CREATE_PURCHASE_ORDER", saved.getOrderId(),
+        auditRecorder.record(actor, "CREATE_PURCHASE_ORDER", "purchase_order", saved.getOrderId(),
                 "Created purchase order " + saved.getOrderCode() + " for " + supplier.getSupplierName());
 
         return toOrderDetails(saved);
     }
 
+    /**
+     * Marks a Pending/Partial order as Received and increases inventory stock for
+     * each line (converted to base units), recording a stock event per line.
+     *
+     * @param orderId       the order to receive
+     * @param actorUsername the acting user, resolved for the stock events and audit log
+     * @return the updated order's details
+     */
     @Transactional
     public PurchaseOrderDetailsResponse receivePurchaseOrder(Long orderId, String actorUsername) {
         PurchaseOrder order = purchaseOrderRepository.findActiveByIdWithRelations(orderId)
@@ -471,12 +308,20 @@ public class OrderManagementService {
                     .build());
         }
 
-        recordAudit(actor, "RECEIVE_PURCHASE_ORDER", orderId,
+        auditRecorder.record(actor, "RECEIVE_PURCHASE_ORDER", "purchase_order", orderId,
                 "Received purchase order " + order.getOrderCode() + " and updated inventory stock");
 
         return toOrderDetails(order);
     }
 
+    /**
+     * Voids a Pending purchase order with a reason.
+     *
+     * @param orderId       the order to void
+     * @param request       the void reason
+     * @param actorUsername the acting user, resolved for the void record and audit log
+     * @return the updated order's details
+     */
     @Transactional
     public PurchaseOrderDetailsResponse voidPurchaseOrder(
             Long orderId,
@@ -497,12 +342,13 @@ public class OrderManagementService {
         order.setVoidReason(request.getReason().trim());
         PurchaseOrder saved = purchaseOrderRepository.save(order);
 
-        recordAudit(actor, "VOID_PURCHASE_ORDER", orderId,
+        auditRecorder.record(actor, "VOID_PURCHASE_ORDER", "purchase_order", orderId,
                 "Voided purchase order " + saved.getOrderCode() + ": " + saved.getVoidReason());
 
         return toOrderDetails(saved);
     }
 
+    /** Moves a purchase order to the Archived state, remembering its previous status. */
     @Transactional
     public void archivePurchaseOrder(Long orderId, String actorUsername) {
         PurchaseOrder order = purchaseOrderRepository.findActiveByIdWithRelations(orderId)
@@ -517,10 +363,11 @@ public class OrderManagementService {
         }
         order.setStatus("Archived");
         purchaseOrderRepository.save(order);
-        recordAudit(resolveActor(actorUsername), "ARCHIVE_PURCHASE_ORDER", orderId,
+        auditRecorder.record(resolveActor(actorUsername), "ARCHIVE_PURCHASE_ORDER", "purchase_order", orderId,
                 "Archived purchase order " + order.getOrderCode());
     }
 
+    /** Moves a purchase order to Trash (soft delete). */
     @Transactional
     public void moveOrderToTrash(Long orderId, String actorUsername) {
         PurchaseOrder order = purchaseOrderRepository.findActiveByIdWithRelations(orderId)
@@ -533,10 +380,35 @@ public class OrderManagementService {
         order.setStatus("Deleted");
         order.setDeletedAt(OffsetDateTime.now());
         purchaseOrderRepository.save(order);
-        recordAudit(resolveActor(actorUsername), "TRASH_PURCHASE_ORDER", orderId,
+        auditRecorder.record(resolveActor(actorUsername), "TRASH_PURCHASE_ORDER", "purchase_order", orderId,
                 "Moved purchase order to trash: " + order.getOrderCode());
     }
 
+    /** Maps a purchase order to its list row. */
+    private PurchaseOrderRowResponse toOrderRow(PurchaseOrder order) {
+        int totalItems = 0;
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        for (PurchaseOrderItem item : order.getItems()) {
+            int qty = item.getQuantity() != null ? item.getQuantity() : 0;
+            totalItems += qty;
+            if (item.getUnitPrice() != null) {
+                totalAmount = totalAmount.add(item.getUnitPrice().multiply(BigDecimal.valueOf(qty)));
+            }
+        }
+        return PurchaseOrderRowResponse.builder()
+                .orderId(order.getOrderId())
+                .orderCode(order.getOrderCode())
+                .supplierId(order.getSupplier().getSupplierId())
+                .supplierName(order.getSupplier().getSupplierName())
+                .createdAt(order.getCreatedAt())
+                .expectedDelivery(order.getExpectedDelivery())
+                .totalItems(totalItems)
+                .totalAmount(totalAmount)
+                .status(order.getStatus())
+                .build();
+    }
+
+    /** Generates the next unique {@code PO-} order code. */
     private String generateNextOrderCode() {
         long next = purchaseOrderRepository.findMaxOrderId() + 1;
         for (int attempt = 0; attempt < 50; attempt++) {
@@ -548,6 +420,7 @@ public class OrderManagementService {
         return "PO-" + System.currentTimeMillis();
     }
 
+    /** Maps a purchase order to its full details payload with computed totals. */
     private PurchaseOrderDetailsResponse toOrderDetails(PurchaseOrder order) {
         int totalItems = 0;
         int totalBaseUnits = 0;
@@ -600,18 +473,17 @@ public class OrderManagementService {
                 .build();
     }
 
+    /** Normalises a status filter to its raw value, or null for "all". */
+    private String normalizeFilter(String raw) {
+        if (raw == null || raw.isBlank() || "ALL".equalsIgnoreCase(raw.trim())) {
+            return null;
+        }
+        return raw.trim();
+    }
+
+    /** Resolves the acting user, or null when anonymous. */
     private User resolveActor(String actorUsername) {
         return actorUsername == null ? null
                 : userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
-    }
-
-    private void recordAudit(User actor, String action, Long entityId, String details) {
-        auditLogRepository.save(AuditLog.builder()
-                .user(actor)
-                .action(action)
-                .entityType("purchase_order")
-                .entityId(entityId)
-                .details(details)
-                .build());
     }
 }

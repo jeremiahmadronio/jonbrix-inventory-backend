@@ -9,6 +9,11 @@ import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link PurchaseOrder}. Provides non-archived counts,
+ * status counts, an active-row lookup with supplier/user/items eagerly fetched,
+ * and helpers for generating the next unique order code.
+ */
 @Repository
 public interface PurchaseOrderRepository
         extends JpaRepository<PurchaseOrder, Long>, JpaSpecificationExecutor<PurchaseOrder> {
