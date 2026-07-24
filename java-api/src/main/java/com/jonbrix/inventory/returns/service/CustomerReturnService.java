@@ -3,29 +3,21 @@ package com.jonbrix.inventory.returns.service;
 import com.jonbrix.inventory.auth.model.User;
 import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.model.Product;
-import com.jonbrix.inventory.catalog.model.Supplier;
 import com.jonbrix.inventory.catalog.repository.ProductRepository;
-import com.jonbrix.inventory.catalog.repository.SupplierRepository;
 import com.jonbrix.inventory.inventory.model.Inventory;
 import com.jonbrix.inventory.inventory.model.InventoryStockEvent;
 import com.jonbrix.inventory.inventory.repository.InventoryRepository;
 import com.jonbrix.inventory.inventory.repository.InventoryStockEventRepository;
 import com.jonbrix.inventory.returns.dto.CreateCustomerReturnRequest;
-import com.jonbrix.inventory.returns.dto.CreateSupplierReturnRequest;
 import com.jonbrix.inventory.returns.dto.CustomerReturnDetailsResponse;
 import com.jonbrix.inventory.returns.dto.ReturnableInvoiceOption;
-import com.jonbrix.inventory.returns.dto.SupplierReturnDetailsResponse;
 import com.jonbrix.inventory.returns.model.CustomerReturn;
 import com.jonbrix.inventory.returns.model.CustomerReturnItem;
-import com.jonbrix.inventory.returns.model.SupplierReturn;
-import com.jonbrix.inventory.returns.model.SupplierReturnItem;
 import com.jonbrix.inventory.returns.repository.CustomerReturnRepository;
-import com.jonbrix.inventory.returns.repository.SupplierReturnRepository;
 import com.jonbrix.inventory.sales.model.Sale;
 import com.jonbrix.inventory.sales.model.SoldItem;
 import com.jonbrix.inventory.sales.repository.SaleRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -43,210 +35,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * Handles customer-return lifecycle: browsing returnable invoices, creating a
+ * return (Refund or Exchange), approving (which restocks or issues a
+ * replacement) / rejecting it, and the archive / trash transitions. Audit
+ * entries are written through the shared {@link AuditRecorder}.
+ */
 @Service
 @RequiredArgsConstructor
-public class ReturnManagementService {
+public class CustomerReturnService {
 
-    private final SupplierReturnRepository supplierReturnRepository;
     private final CustomerReturnRepository customerReturnRepository;
-    private final SupplierRepository supplierRepository;
+    private final SaleRepository saleRepository;
     private final ProductRepository productRepository;
     private final InventoryRepository inventoryRepository;
     private final InventoryStockEventRepository stockEventRepository;
-    private final SaleRepository saleRepository;
     private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
 
-    // ── Supplier Returns ────────────────────────────────────────────────────────
-
-    @Transactional(readOnly = true)
-    public SupplierReturnDetailsResponse getSupplierReturnDetails(Long returnId) {
-        SupplierReturn sr = supplierReturnRepository.findActiveByIdWithRelations(returnId)
-                .orElseThrow(() -> new ResourceNotFoundException("Supplier return not found."));
-        return toSupplierReturnDetails(sr);
-    }
-
-    @Transactional
-    public SupplierReturnDetailsResponse createSupplierReturn(
-            CreateSupplierReturnRequest request,
-            String actorUsername
-    ) {
-        Supplier supplier = supplierRepository.findById(request.getSupplierId())
-                .filter(s -> s.getDeletedAt() == null
-                        && s.getPurgedAt() == null
-                        && !"Archived".equalsIgnoreCase(s.getStatus()))
-                .orElseThrow(() -> new ResourceNotFoundException("Selected supplier not found."));
-
-        boolean bypassInventory = Boolean.TRUE.equals(request.getBypassInventory());
-        SupplierReturn sr = SupplierReturn.builder()
-                .supplier(supplier)
-                .status("Pending")
-                .reason(request.getReason().trim())
-                .bypassInventory(bypassInventory)
-                .build();
-
-        Set<Long> seenProducts = new HashSet<>();
-        for (CreateSupplierReturnRequest.ItemRequest itemReq : request.getItems()) {
-            if (!seenProducts.add(itemReq.getProductId())) {
-                throw new BadRequestException("Duplicate product detected in return items.");
-            }
-
-            Product product = productRepository.findActiveByIdWithRelations(itemReq.getProductId())
-                    .filter(p -> !"Archived".equalsIgnoreCase(p.getStatus()))
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Product #" + itemReq.getProductId() + " not found."
-                    ));
-
-            if (Boolean.TRUE.equals(product.getIsService())) {
-                throw new BadRequestException("Services cannot be returned to supplier.");
-            }
-            if (product.getSupplier() != null
-                    && !product.getSupplier().getSupplierId().equals(supplier.getSupplierId())) {
-                throw new BadRequestException(
-                        "'" + product.getProductName() + "' does not belong to supplier '"
-                                + supplier.getSupplierName() + "'."
-                );
-            }
-
-            if (!bypassInventory) {
-                int currentStock = inventoryRepository.findByProductProductId(product.getProductId())
-                        .map(Inventory::getQuantity)
-                        .orElse(0);
-                if (itemReq.getQuantity() > currentStock) {
-                    throw new BadRequestException(
-                            "Return quantity for '" + product.getProductName()
-                                    + "' exceeds current stock (" + currentStock + ")."
-                    );
-                }
-            }
-
-            sr.getItems().add(SupplierReturnItem.builder()
-                    .supplierReturn(sr)
-                    .product(product)
-                    .quantity(itemReq.getQuantity())
-                    .build());
-        }
-
-        SupplierReturn saved = supplierReturnRepository.save(sr);
-        recordAudit(resolveActor(actorUsername), "CREATE_SUPPLIER_RETURN", "supplier_return",
-                saved.getReturnId(),
-                "Created supplier return " + formatSrCode(saved.getReturnId())
-                        + " for " + supplier.getSupplierName());
-
-        return toSupplierReturnDetails(saved);
-    }
-
-    @Transactional
-    public SupplierReturnDetailsResponse approveSupplierReturn(Long returnId, String actorUsername) {
-        SupplierReturn sr = supplierReturnRepository.findActiveByIdWithRelations(returnId)
-                .orElseThrow(() -> new ResourceNotFoundException("Supplier return not found."));
-
-        if (!"Pending".equalsIgnoreCase(sr.getStatus())) {
-            throw new BadRequestException("Only Pending supplier returns can be approved.");
-        }
-
-        User actor = resolveActor(actorUsername);
-        boolean bypass = Boolean.TRUE.equals(sr.getBypassInventory());
-
-        if (!bypass) {
-            for (SupplierReturnItem item : sr.getItems()) {
-                Inventory inv = inventoryRepository.findByProductProductId(item.getProduct().getProductId())
-                        .orElseThrow(() -> new BadRequestException(
-                                "Inventory record missing for '" + item.getProduct().getProductName() + "'."
-                        ));
-                if (item.getQuantity() > inv.getQuantity()) {
-                    throw new BadRequestException(
-                            "Cannot deduct " + item.getQuantity() + " from '"
-                                    + item.getProduct().getProductName()
-                                    + "' (current stock: " + inv.getQuantity() + ")."
-                    );
-                }
-
-                int qtyBefore = inv.getQuantity();
-                int actualBefore = inv.getActual();
-                int qtyAfter = qtyBefore - item.getQuantity();
-                inv.setQuantity(qtyAfter);
-                inv.setActual(qtyAfter);
-                Inventory savedInv = inventoryRepository.save(inv);
-
-                stockEventRepository.save(InventoryStockEvent.builder()
-                        .inventory(savedInv)
-                        .eventType("SUPPLIER_RETURN")
-                        .quantityBefore(qtyBefore)
-                        .quantityAfter(qtyAfter)
-                        .actualBefore(actualBefore)
-                        .actualAfter(qtyAfter)
-                        .referenceType("SUPPLIER_RETURN")
-                        .referenceId(formatSrCode(sr.getReturnId()))
-                        .reason("Returned to " + sr.getSupplier().getSupplierName() + ": " + sr.getReason())
-                        .createdBy(actor)
-                        .build());
-            }
-        }
-
-        sr.setStatus("Approved");
-        sr.setApprovedBy(actor);
-        sr.setResolvedAt(OffsetDateTime.now());
-        SupplierReturn saved = supplierReturnRepository.save(sr);
-
-        recordAudit(actor, "APPROVE_SUPPLIER_RETURN", "supplier_return", returnId,
-                "Approved supplier return " + formatSrCode(returnId));
-
-        return toSupplierReturnDetails(saved);
-    }
-
-    @Transactional
-    public SupplierReturnDetailsResponse rejectSupplierReturn(Long returnId, String actorUsername) {
-        SupplierReturn sr = supplierReturnRepository.findActiveByIdWithRelations(returnId)
-                .orElseThrow(() -> new ResourceNotFoundException("Supplier return not found."));
-
-        if (!"Pending".equalsIgnoreCase(sr.getStatus())) {
-            throw new BadRequestException("Only Pending supplier returns can be rejected.");
-        }
-
-        User actor = resolveActor(actorUsername);
-        sr.setStatus("Rejected");
-        sr.setApprovedBy(actor);
-        sr.setResolvedAt(OffsetDateTime.now());
-        SupplierReturn saved = supplierReturnRepository.save(sr);
-
-        recordAudit(actor, "REJECT_SUPPLIER_RETURN", "supplier_return", returnId,
-                "Rejected supplier return " + formatSrCode(returnId));
-
-        return toSupplierReturnDetails(saved);
-    }
-
-    @Transactional
-    public void archiveSupplierReturn(Long returnId, String actorUsername) {
-        SupplierReturn sr = supplierReturnRepository.findActiveByIdWithRelations(returnId)
-                .orElseThrow(() -> new ResourceNotFoundException("Supplier return not found."));
-        if (!"Archived".equalsIgnoreCase(sr.getStatus())
-                && !"Deleted".equalsIgnoreCase(sr.getStatus())) {
-            sr.setPreviousStatus(sr.getStatus());
-        }
-        sr.setStatus("Archived");
-        supplierReturnRepository.save(sr);
-        recordAudit(resolveActor(actorUsername), "ARCHIVE_SUPPLIER_RETURN", "supplier_return",
-                returnId, "Archived supplier return " + formatSrCode(returnId));
-    }
-
-    @Transactional
-    public void moveSupplierReturnToTrash(Long returnId, String actorUsername) {
-        SupplierReturn sr = supplierReturnRepository.findActiveByIdWithRelations(returnId)
-                .orElseThrow(() -> new ResourceNotFoundException("Supplier return not found."));
-        if (!"Archived".equalsIgnoreCase(sr.getStatus())
-                && !"Deleted".equalsIgnoreCase(sr.getStatus())) {
-            sr.setPreviousStatus(sr.getStatus());
-        }
-        sr.setStatus("Deleted");
-        sr.setDeletedAt(OffsetDateTime.now());
-        supplierReturnRepository.save(sr);
-        recordAudit(resolveActor(actorUsername), "TRASH_SUPPLIER_RETURN", "supplier_return",
-                returnId, "Moved supplier return to trash: " + formatSrCode(returnId));
-    }
-
-    // ── Customer Returns ────────────────────────────────────────────────────────
-
+    /** Lists recent non-voided sales invoices that still have returnable (non-service) lines. */
     @Transactional(readOnly = true)
     public List<ReturnableInvoiceOption> listReturnableInvoices() {
         return saleRepository.findReturnableSalesWithItems().stream()
@@ -271,6 +78,7 @@ public class ReturnManagementService {
                 .toList();
     }
 
+    /** Loads a customer return with its invoice and items for display. */
     @Transactional(readOnly = true)
     public CustomerReturnDetailsResponse getCustomerReturnDetails(Long returnId) {
         CustomerReturn cr = customerReturnRepository.findActiveByIdWithRelations(returnId)
@@ -278,6 +86,11 @@ public class ReturnManagementService {
         return toCustomerReturnDetails(cr);
     }
 
+    /**
+     * Creates a Pending customer return against a sales invoice, validating that
+     * each returned quantity does not exceed what was sold. When
+     * {@code autoApprove} is set, the approval is applied immediately.
+     */
     @Transactional
     public CustomerReturnDetailsResponse createCustomerReturn(
             CreateCustomerReturnRequest request,
@@ -333,7 +146,7 @@ public class ReturnManagementService {
 
         CustomerReturn saved = customerReturnRepository.save(cr);
         User actor = resolveActor(actorUsername);
-        recordAudit(actor, "CREATE_CUSTOMER_RETURN", "customer_return",
+        auditRecorder.record(actor, "CREATE_CUSTOMER_RETURN", "customer_return",
                 saved.getReturnId(),
                 "Created customer return " + saved.getRmaNumber());
 
@@ -341,7 +154,7 @@ public class ReturnManagementService {
             applyCustomerReturnApproval(saved, actor);
             saved.setStatus("Approved");
             saved = customerReturnRepository.save(saved);
-            recordAudit(actor, "APPROVE_CUSTOMER_RETURN", "customer_return",
+            auditRecorder.record(actor, "APPROVE_CUSTOMER_RETURN", "customer_return",
                     saved.getReturnId(),
                     "Processed and approved customer return " + saved.getRmaNumber()
                             + " (" + saved.getReturnType() + ")");
@@ -350,6 +163,7 @@ public class ReturnManagementService {
         return toCustomerReturnDetails(saved);
     }
 
+    /** Approves a Pending customer return and applies its restock/replacement effects. */
     @Transactional
     public CustomerReturnDetailsResponse approveCustomerReturn(Long returnId, String actorUsername) {
         CustomerReturn cr = customerReturnRepository.findActiveByIdWithRelations(returnId)
@@ -365,7 +179,7 @@ public class ReturnManagementService {
         cr.setStatus("Approved");
         CustomerReturn saved = customerReturnRepository.save(cr);
 
-        recordAudit(actor, "APPROVE_CUSTOMER_RETURN", "customer_return", returnId,
+        auditRecorder.record(actor, "APPROVE_CUSTOMER_RETURN", "customer_return", returnId,
                 "Approved customer return " + saved.getRmaNumber());
 
         return toCustomerReturnDetails(saved);
@@ -457,6 +271,7 @@ public class ReturnManagementService {
         }
     }
 
+    /** Rejects a Pending customer return without touching inventory. */
     @Transactional
     public CustomerReturnDetailsResponse rejectCustomerReturn(Long returnId, String actorUsername) {
         CustomerReturn cr = customerReturnRepository.findActiveByIdWithRelations(returnId)
@@ -468,12 +283,13 @@ public class ReturnManagementService {
 
         cr.setStatus("Rejected");
         CustomerReturn saved = customerReturnRepository.save(cr);
-        recordAudit(resolveActor(actorUsername), "REJECT_CUSTOMER_RETURN", "customer_return",
+        auditRecorder.recordByActor(actorUsername, "REJECT_CUSTOMER_RETURN", "customer_return",
                 returnId, "Rejected customer return " + saved.getRmaNumber());
 
         return toCustomerReturnDetails(saved);
     }
 
+    /** Archives a customer return, preserving its previous status. */
     @Transactional
     public void archiveCustomerReturn(Long returnId, String actorUsername) {
         CustomerReturn cr = customerReturnRepository.findActiveByIdWithRelations(returnId)
@@ -484,10 +300,11 @@ public class ReturnManagementService {
         }
         cr.setStatus("Archived");
         customerReturnRepository.save(cr);
-        recordAudit(resolveActor(actorUsername), "ARCHIVE_CUSTOMER_RETURN", "customer_return",
+        auditRecorder.recordByActor(actorUsername, "ARCHIVE_CUSTOMER_RETURN", "customer_return",
                 returnId, "Archived customer return " + cr.getRmaNumber());
     }
 
+    /** Soft-deletes a customer return into the trash. */
     @Transactional
     public void moveCustomerReturnToTrash(Long returnId, String actorUsername) {
         CustomerReturn cr = customerReturnRepository.findActiveByIdWithRelations(returnId)
@@ -499,14 +316,8 @@ public class ReturnManagementService {
         cr.setStatus("Deleted");
         cr.setDeletedAt(OffsetDateTime.now());
         customerReturnRepository.save(cr);
-        recordAudit(resolveActor(actorUsername), "TRASH_CUSTOMER_RETURN", "customer_return",
+        auditRecorder.recordByActor(actorUsername, "TRASH_CUSTOMER_RETURN", "customer_return",
                 returnId, "Moved customer return to trash: " + cr.getRmaNumber());
-    }
-
-    // ── Helpers ─────────────────────────────────────────────────────────────────
-
-    private String formatSrCode(Long returnId) {
-        return String.format("SR-%06d", returnId);
     }
 
     private String generateNextRmaNumber() {
@@ -527,38 +338,6 @@ public class ReturnManagementService {
             return "Exchange";
         }
         throw new BadRequestException("Return type must be Refund or Exchange.");
-    }
-
-    private SupplierReturnDetailsResponse toSupplierReturnDetails(SupplierReturn sr) {
-        int totalItems = 0;
-        List<SupplierReturnDetailsResponse.ItemDto> items = new ArrayList<>();
-        for (SupplierReturnItem item : sr.getItems()) {
-            int qty = item.getQuantity() != null ? item.getQuantity() : 0;
-            totalItems += qty;
-            items.add(SupplierReturnDetailsResponse.ItemDto.builder()
-                    .itemId(item.getItemId())
-                    .productId(item.getProduct().getProductId())
-                    .sku(item.getProduct().getSku())
-                    .productName(item.getProduct().getProductName())
-                    .unitOfMeasurement(item.getProduct().getUnitOfMeasurement())
-                    .quantity(qty)
-                    .build());
-        }
-
-        return SupplierReturnDetailsResponse.builder()
-                .returnId(sr.getReturnId())
-                .returnCode(formatSrCode(sr.getReturnId()))
-                .supplierId(sr.getSupplier().getSupplierId())
-                .supplierName(sr.getSupplier().getSupplierName())
-                .status(sr.getStatus())
-                .reason(sr.getReason())
-                .bypassInventory(Boolean.TRUE.equals(sr.getBypassInventory()))
-                .approvedByName(sr.getApprovedBy() != null ? sr.getApprovedBy().getFullName() : null)
-                .createdAt(sr.getCreatedAt())
-                .resolvedAt(sr.getResolvedAt())
-                .totalItems(totalItems)
-                .items(items)
-                .build();
     }
 
     private CustomerReturnDetailsResponse toCustomerReturnDetails(CustomerReturn cr) {
@@ -599,15 +378,5 @@ public class ReturnManagementService {
     private User resolveActor(String actorUsername) {
         return actorUsername == null ? null
                 : userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
-    }
-
-    private void recordAudit(User actor, String action, String entityType, Long entityId, String details) {
-        auditLogRepository.save(AuditLog.builder()
-                .user(actor)
-                .action(action)
-                .entityType(entityType)
-                .entityId(entityId)
-                .details(details)
-                .build());
     }
 }

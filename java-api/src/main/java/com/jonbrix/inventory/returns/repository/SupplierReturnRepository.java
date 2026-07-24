@@ -10,6 +10,11 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link SupplierReturn}. Provides non-archived
+ * counts, an active-row lookup with supplier/approver/items eagerly fetched,
+ * and archived / deleted listings.
+ */
 @Repository
 public interface SupplierReturnRepository
         extends JpaRepository<SupplierReturn, Long>, JpaSpecificationExecutor<SupplierReturn> {

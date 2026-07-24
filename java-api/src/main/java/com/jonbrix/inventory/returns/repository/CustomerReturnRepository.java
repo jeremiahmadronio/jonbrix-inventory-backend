@@ -10,6 +10,11 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link CustomerReturn}. Provides non-archived and
+ * status counts, an active-row lookup with sale/items eagerly fetched, archived
+ * and deleted listings, plus helpers for generating the next RMA number.
+ */
 @Repository
 public interface CustomerReturnRepository
         extends JpaRepository<CustomerReturn, Long>, JpaSpecificationExecutor<CustomerReturn> {
