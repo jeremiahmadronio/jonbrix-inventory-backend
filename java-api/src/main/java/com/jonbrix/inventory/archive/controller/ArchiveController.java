@@ -29,6 +29,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+/**
+ * REST endpoints under {@code /api/archive}: the retention setting plus the
+ * archived/deleted lifecycle (list, restore, move-to-trash, move-to-archive,
+ * permanent delete) for every archivable entity type. Each entity is delegated to
+ * its own focused service, so this controller only wires HTTP to the right one.
+ */
 @RestController
 @RequestMapping("/api/archive")
 @RequiredArgsConstructor
@@ -45,11 +51,13 @@ public class ArchiveController {
     private final UserArchiveService userArchiveService;
     private final RoleArchiveService roleArchiveService;
 
+    /** Returns the configured Deleted Folder auto-delete retention period. */
     @GetMapping("/retention")
     public ResponseEntity<ApiResponse<ArchiveRetentionResponse>> getRetention() {
         return ResponseEntity.ok(ApiResponse.ok(archiveRetentionService.getRetentionSetting()));
     }
 
+    /** Updates the Deleted Folder auto-delete retention period. */
     @PutMapping("/retention")
     public ResponseEntity<ApiResponse<ArchiveRetentionResponse>> updateRetention(
             @Valid @RequestBody UpdateArchiveRetentionRequest request,
@@ -60,6 +68,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.ok("Auto-delete schedule updated", updated));
     }
 
+    /** Lists archived or deleted inventory items (paged, optional search). */
     @GetMapping("/inventory")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedInventoryItemResponse>>> listArchivedInventory(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -72,6 +81,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores an inventory item (and its product) to active status. */
     @PutMapping("/inventory/{inventoryId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreInventory(
             @PathVariable Long inventoryId,
@@ -82,6 +92,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Inventory item restored successfully"));
     }
 
+    /** Moves an inventory item to the Deleted Folder. */
     @PutMapping("/inventory/{inventoryId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveInventoryToTrash(
             @PathVariable Long inventoryId,
@@ -92,6 +103,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Inventory item moved to Deleted Folder"));
     }
 
+    /** Moves an inventory item from the Deleted Folder back to the Archive. */
     @PutMapping("/inventory/{inventoryId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveInventoryToArchive(
             @PathVariable Long inventoryId,
@@ -102,6 +114,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Inventory item moved to Archive"));
     }
 
+    /** Permanently deletes an inventory item from the Deleted Folder. */
     @DeleteMapping("/inventory/{inventoryId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteInventory(
             @PathVariable Long inventoryId,
@@ -112,6 +125,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Inventory item permanently deleted"));
     }
 
+    /** Lists archived or deleted products (paged, optional search). */
     @GetMapping("/products")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedProductItemResponse>>> listArchivedProducts(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -124,6 +138,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a product (and its linked inventory row) to active status. */
     @PutMapping("/products/{productId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreProduct(
             @PathVariable Long productId,
@@ -134,6 +149,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Product restored successfully"));
     }
 
+    /** Moves a product to the Deleted Folder. */
     @PutMapping("/products/{productId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveProductToTrash(
             @PathVariable Long productId,
@@ -144,6 +160,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Product moved to Deleted Folder"));
     }
 
+    /** Moves a product from the Deleted Folder back to the Archive. */
     @PutMapping("/products/{productId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveProductToArchive(
             @PathVariable Long productId,
@@ -154,6 +171,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Product moved to Archive"));
     }
 
+    /** Permanently deletes a product from the Deleted Folder. */
     @DeleteMapping("/products/{productId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteProduct(
             @PathVariable Long productId,
@@ -164,6 +182,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Product permanently deleted"));
     }
 
+    /** Lists archived or deleted suppliers (paged, optional search). */
     @GetMapping("/suppliers")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedSupplierItemResponse>>> listArchivedSuppliers(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -176,6 +195,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a supplier to active status. */
     @PutMapping("/suppliers/{supplierId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreSupplier(
             @PathVariable Long supplierId,
@@ -186,6 +206,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier restored successfully"));
     }
 
+    /** Moves a supplier to the Deleted Folder. */
     @PutMapping("/suppliers/{supplierId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveSupplierToTrash(
             @PathVariable Long supplierId,
@@ -196,6 +217,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier moved to Deleted Folder"));
     }
 
+    /** Moves a supplier from the Deleted Folder back to the Archive. */
     @PutMapping("/suppliers/{supplierId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveSupplierToArchive(
             @PathVariable Long supplierId,
@@ -206,6 +228,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier moved to Archive"));
     }
 
+    /** Permanently deletes a supplier from the Deleted Folder. */
     @DeleteMapping("/suppliers/{supplierId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteSupplier(
             @PathVariable Long supplierId,
@@ -216,6 +239,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier permanently deleted"));
     }
 
+    /** Lists archived or deleted purchase orders (paged, optional search). */
     @GetMapping("/orders")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedOrderItemResponse>>> listArchivedOrders(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -228,6 +252,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a purchase order, re-applying its previous status and stock effect. */
     @PutMapping("/orders/{orderId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreOrder(
             @PathVariable Long orderId,
@@ -238,6 +263,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Purchase order restored successfully"));
     }
 
+    /** Moves a purchase order to the Deleted Folder. */
     @PutMapping("/orders/{orderId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveOrderToTrash(
             @PathVariable Long orderId,
@@ -248,6 +274,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Purchase order moved to Deleted Folder"));
     }
 
+    /** Moves a purchase order from the Deleted Folder back to the Archive. */
     @PutMapping("/orders/{orderId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveOrderToArchive(
             @PathVariable Long orderId,
@@ -258,6 +285,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Purchase order moved to Archive"));
     }
 
+    /** Permanently deletes a purchase order from the Deleted Folder. */
     @DeleteMapping("/orders/{orderId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteOrder(
             @PathVariable Long orderId,
@@ -268,6 +296,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Purchase order permanently deleted"));
     }
 
+    /** Lists archived or deleted supplier returns (paged, optional search). */
     @GetMapping("/supplier-returns")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedSupplierReturnItemResponse>>> listArchivedSupplierReturns(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -280,6 +309,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a supplier return to active status. */
     @PutMapping("/supplier-returns/{returnId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreSupplierReturn(
             @PathVariable Long returnId,
@@ -290,6 +320,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier return restored successfully"));
     }
 
+    /** Moves a supplier return to the Deleted Folder. */
     @PutMapping("/supplier-returns/{returnId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveSupplierReturnToTrash(
             @PathVariable Long returnId,
@@ -300,6 +331,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier return moved to Deleted Folder"));
     }
 
+    /** Moves a supplier return from the Deleted Folder back to the Archive. */
     @PutMapping("/supplier-returns/{returnId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveSupplierReturnToArchive(
             @PathVariable Long returnId,
@@ -310,6 +342,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier return moved to Archive"));
     }
 
+    /** Permanently deletes a supplier return from the Deleted Folder. */
     @DeleteMapping("/supplier-returns/{returnId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteSupplierReturn(
             @PathVariable Long returnId,
@@ -320,6 +353,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Supplier return permanently deleted"));
     }
 
+    /** Lists archived or deleted customer returns (paged, optional search). */
     @GetMapping("/customer-returns")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedCustomerReturnItemResponse>>> listArchivedCustomerReturns(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -332,6 +366,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a customer return, re-applying its stock-return effect. */
     @PutMapping("/customer-returns/{returnId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreCustomerReturn(
             @PathVariable Long returnId,
@@ -342,6 +377,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Customer return restored successfully"));
     }
 
+    /** Moves a customer return to the Deleted Folder. */
     @PutMapping("/customer-returns/{returnId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveCustomerReturnToTrash(
             @PathVariable Long returnId,
@@ -352,6 +388,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Customer return moved to Deleted Folder"));
     }
 
+    /** Moves a customer return from the Deleted Folder back to the Archive. */
     @PutMapping("/customer-returns/{returnId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveCustomerReturnToArchive(
             @PathVariable Long returnId,
@@ -362,6 +399,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Customer return moved to Archive"));
     }
 
+    /** Permanently deletes a customer return from the Deleted Folder. */
     @DeleteMapping("/customer-returns/{returnId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteCustomerReturn(
             @PathVariable Long returnId,
@@ -372,6 +410,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Customer return permanently deleted"));
     }
 
+    /** Lists archived or deleted mechanics and service-catalog items (paged, optional search). */
     @GetMapping("/services")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedMechanicItemResponse>>> listArchivedMechanics(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -384,6 +423,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a mechanic to active status. */
     @PutMapping("/services/{mechanicId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreMechanic(
             @PathVariable Long mechanicId,
@@ -394,6 +434,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Mechanic restored successfully"));
     }
 
+    /** Moves a mechanic to the Deleted Folder. */
     @PutMapping("/services/{mechanicId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveMechanicToTrash(
             @PathVariable Long mechanicId,
@@ -404,6 +445,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Mechanic moved to Deleted Folder"));
     }
 
+    /** Moves a mechanic from the Deleted Folder back to the Archive. */
     @PutMapping("/services/{mechanicId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveMechanicToArchive(
             @PathVariable Long mechanicId,
@@ -414,6 +456,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Mechanic moved to Archive"));
     }
 
+    /** Permanently deletes a mechanic from the Deleted Folder. */
     @DeleteMapping("/services/{mechanicId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteMechanic(
             @PathVariable Long mechanicId,
@@ -424,6 +467,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Mechanic permanently deleted"));
     }
 
+    /** Restores a service-catalog item to active status. */
     @PutMapping("/service-catalog/{serviceId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreServiceCatalogItem(
             @PathVariable Long serviceId,
@@ -434,6 +478,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Service restored successfully"));
     }
 
+    /** Moves a service-catalog item to the Deleted Folder. */
     @PutMapping("/service-catalog/{serviceId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveServiceCatalogItemToTrash(
             @PathVariable Long serviceId,
@@ -444,6 +489,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Service moved to Deleted Folder"));
     }
 
+    /** Moves a service-catalog item from the Deleted Folder back to the Archive. */
     @PutMapping("/service-catalog/{serviceId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveServiceCatalogItemToArchive(
             @PathVariable Long serviceId,
@@ -454,6 +500,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Service moved to Archive"));
     }
 
+    /** Permanently deletes a service-catalog item from the Deleted Folder. */
     @DeleteMapping("/service-catalog/{serviceId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteServiceCatalogItem(
             @PathVariable Long serviceId,
@@ -464,6 +511,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Service permanently deleted"));
     }
 
+    /** Lists archived or deleted users (paged, optional search). */
     @GetMapping("/users")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedUserItemResponse>>> listArchivedUsers(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -476,6 +524,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a user to active status after a duplicate-username/email check. */
     @PutMapping("/users/{userId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreUser(
             @PathVariable Long userId,
@@ -486,6 +535,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("User restored successfully"));
     }
 
+    /** Moves a user to the Deleted Folder. */
     @PutMapping("/users/{userId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveUserToTrash(
             @PathVariable Long userId,
@@ -496,6 +546,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("User moved to Deleted Folder"));
     }
 
+    /** Moves a user from the Deleted Folder back to the Archive. */
     @PutMapping("/users/{userId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveUserToArchive(
             @PathVariable Long userId,
@@ -506,6 +557,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("User moved to Archive"));
     }
 
+    /** Permanently deletes a user from the Deleted Folder. */
     @DeleteMapping("/users/{userId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteUser(
             @PathVariable Long userId,
@@ -516,6 +568,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("User permanently deleted"));
     }
 
+    /** Lists archived or deleted roles (paged, optional search). */
     @GetMapping("/roles")
     public ResponseEntity<ApiResponse<PagedResponse<ArchivedRoleItemResponse>>> listArchivedRoles(
             @RequestParam(defaultValue = "Archived") String stage,
@@ -528,6 +581,7 @@ public class ArchiveController {
         ));
     }
 
+    /** Restores a role to active status (the Administrator role is protected). */
     @PutMapping("/roles/{roleId}/restore")
     public ResponseEntity<ApiResponse<Void>> restoreRole(
             @PathVariable Long roleId,
@@ -538,6 +592,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Role restored successfully"));
     }
 
+    /** Moves a role to the Deleted Folder (the Administrator role is protected). */
     @PutMapping("/roles/{roleId}/move-to-trash")
     public ResponseEntity<ApiResponse<Void>> moveRoleToTrash(
             @PathVariable Long roleId,
@@ -548,6 +603,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Role moved to Deleted Folder"));
     }
 
+    /** Moves a role from the Deleted Folder back to the Archive. */
     @PutMapping("/roles/{roleId}/move-to-archive")
     public ResponseEntity<ApiResponse<Void>> moveRoleToArchive(
             @PathVariable Long roleId,
@@ -558,6 +614,7 @@ public class ArchiveController {
         return ResponseEntity.ok(ApiResponse.okMessage("Role moved to Archive"));
     }
 
+    /** Permanently deletes a role from the Deleted Folder (the Administrator role is protected). */
     @DeleteMapping("/roles/{roleId}/permanent")
     public ResponseEntity<ApiResponse<Void>> permanentDeleteRole(
             @PathVariable Long roleId,
