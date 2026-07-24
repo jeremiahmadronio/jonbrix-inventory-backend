@@ -13,6 +13,11 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * REST endpoints for product categories: listing, creation, update, and deletion
+ * (with optional reassignment of affected products). Thin controller delegating
+ * all business rules to {@link CategoryService}.
+ */
 @RestController
 @RequestMapping("/api/categories")
 @RequiredArgsConstructor
@@ -20,11 +25,13 @@ public class CategoryController {
 
     private final CategoryService categoryService;
 
+    /** Lists all categories with their product counts. */
     @GetMapping
     public ResponseEntity<ApiResponse<List<CategoryResponse>>> listCategories() {
         return ResponseEntity.ok(ApiResponse.ok(categoryService.listCategories()));
     }
 
+    /** Creates a new category. */
     @PostMapping
     public ResponseEntity<ApiResponse<CategoryResponse>> createCategory(
             @Valid @RequestBody CategoryRequest request,
@@ -36,6 +43,7 @@ public class CategoryController {
                 .body(ApiResponse.ok("Category created successfully", created));
     }
 
+    /** Updates an existing category. */
     @PutMapping("/{categoryId}")
     public ResponseEntity<ApiResponse<CategoryResponse>> updateCategory(
             @PathVariable Long categoryId,
@@ -47,6 +55,7 @@ public class CategoryController {
         return ResponseEntity.ok(ApiResponse.ok("Category updated successfully", updated));
     }
 
+    /** Deletes a category, optionally reassigning its products to another category. */
     @DeleteMapping("/{categoryId}")
     public ResponseEntity<ApiResponse<Void>> deleteCategory(
             @PathVariable Long categoryId,

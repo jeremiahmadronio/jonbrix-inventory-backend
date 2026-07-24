@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.OffsetDateTime;
 
+/** Supplier summary returned in list and create/update responses. */
 @Getter
 @Builder
 @NoArgsConstructor

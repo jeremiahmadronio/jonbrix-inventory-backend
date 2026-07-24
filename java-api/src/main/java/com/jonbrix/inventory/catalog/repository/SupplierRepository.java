@@ -10,6 +10,11 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
+/**
+ * Spring Data repository for {@link Supplier}. Exposes active/non-archived and
+ * archived/deleted queries, status filtering and counts, and name uniqueness
+ * checks (all excluding soft-deleted/purged rows).
+ */
 @Repository
 public interface SupplierRepository extends JpaRepository<Supplier, Long> {
 

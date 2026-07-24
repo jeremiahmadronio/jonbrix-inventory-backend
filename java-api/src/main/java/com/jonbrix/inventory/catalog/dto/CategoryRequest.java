@@ -11,6 +11,7 @@ import lombok.Setter;
 import java.util.ArrayList;
 import java.util.List;
 
+/** Validated payload for creating or updating a category and its specific categories. */
 @Getter
 @Setter
 @NoArgsConstructor

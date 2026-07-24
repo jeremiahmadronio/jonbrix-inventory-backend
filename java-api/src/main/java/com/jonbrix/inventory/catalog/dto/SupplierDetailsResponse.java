@@ -6,6 +6,7 @@ import lombok.Getter;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/** Full supplier detail payload: contact info plus a summary of linked products. */
 @Getter
 @Builder
 public class SupplierDetailsResponse {

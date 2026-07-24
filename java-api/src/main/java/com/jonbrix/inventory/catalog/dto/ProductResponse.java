@@ -6,6 +6,7 @@ import lombok.Getter;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
+/** Product summary returned in list and create/update responses. */
 @Getter
 @Builder
 public class ProductResponse {

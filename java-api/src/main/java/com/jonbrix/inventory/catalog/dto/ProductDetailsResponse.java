@@ -7,6 +7,10 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * Full product detail payload: catalog attributes, stock levels, and a page of
+ * the product's price-change history.
+ */
 @Getter
 @Builder
 public class ProductDetailsResponse {

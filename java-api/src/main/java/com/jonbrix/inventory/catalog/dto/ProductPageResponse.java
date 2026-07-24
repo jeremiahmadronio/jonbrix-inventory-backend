@@ -5,6 +5,7 @@ import lombok.Getter;
 
 import java.util.List;
 
+/** A page of product summaries with pagination metadata. */
 @Getter
 @Builder
 public class ProductPageResponse {

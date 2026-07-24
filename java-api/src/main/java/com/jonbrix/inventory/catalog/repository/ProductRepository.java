@@ -12,6 +12,11 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link Product}. Provides SKU uniqueness checks,
+ * eager relation fetches for detail views, category/supplier aggregate counts,
+ * and bulk category reassignment.
+ */
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
 

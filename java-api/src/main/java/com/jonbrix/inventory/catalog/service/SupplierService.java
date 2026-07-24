@@ -1,7 +1,5 @@
 package com.jonbrix.inventory.catalog.service;
 
-import com.jonbrix.inventory.auth.model.User;
-import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.dto.SupplierDetailsResponse;
 import com.jonbrix.inventory.catalog.dto.SupplierPageResponse;
 import com.jonbrix.inventory.catalog.dto.SupplierProductSummary;
@@ -11,8 +9,7 @@ import com.jonbrix.inventory.catalog.model.Product;
 import com.jonbrix.inventory.catalog.model.Supplier;
 import com.jonbrix.inventory.catalog.repository.ProductRepository;
 import com.jonbrix.inventory.catalog.repository.SupplierRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
@@ -28,6 +25,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+/**
+ * Supplier management: paged listing with summary counts, details with linked
+ * products, create/update with contact validation, and the archive/trash
+ * transitions. Audit-log writing is delegated to the shared {@link AuditRecorder}.
+ */
 @Service
 @RequiredArgsConstructor
 public class SupplierService {
@@ -37,9 +39,15 @@ public class SupplierService {
 
     private final SupplierRepository supplierRepository;
     private final ProductRepository productRepository;
-    private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
 
+    /**
+     * Lists suppliers with summary counts and optional status/search filters. Because
+     * address/email/contact are AES-encrypted at rest, a text search filters the
+     * decrypted values in memory before paging.
+     *
+     * @return the supplier page plus summary counts
+     */
     @Transactional(readOnly = true)
     public SupplierPageResponse listSuppliers(int page, int size, String status, String search) {
         int safePage = Math.max(1, page);
@@ -114,6 +122,7 @@ public class SupplierService {
                 .build();
     }
 
+    /** Lists active suppliers as lightweight options for selection fields. */
     @Transactional(readOnly = true)
     public List<SupplierResponse> listActiveOptions() {
         return supplierRepository.findAllActiveOnly().stream()
@@ -152,6 +161,11 @@ public class SupplierService {
                 || (s.getAddress() != null && s.getAddress().toLowerCase().contains(query));
     }
 
+    /**
+     * Returns a supplier's details together with its currently linked products.
+     *
+     * @return the supplier details
+     */
     @Transactional(readOnly = true)
     public SupplierDetailsResponse getSupplierDetails(Long supplierId) {
         Supplier supplier = supplierRepository.findById(supplierId)
@@ -176,6 +190,11 @@ public class SupplierService {
                 .build();
     }
 
+    /**
+     * Creates a supplier after validating the contact number and email.
+     *
+     * @return the created supplier
+     */
     @Transactional
     public SupplierResponse createSupplier(SupplierRequest request, String actorUsername) {
         String name = request.getSupplierName().trim();
@@ -195,11 +214,16 @@ public class SupplierService {
                 .build();
 
         Supplier saved = supplierRepository.save(supplier);
-        recordAudit(actorUsername, "CREATE_SUPPLIER", saved.getSupplierId(),
+        auditRecorder.recordByActor(actorUsername, "CREATE_SUPPLIER", "supplier", saved.getSupplierId(),
                 "Created supplier: " + saved.getSupplierName());
         return toResponse(saved, 0L);
     }
 
+    /**
+     * Updates a supplier's editable fields after validating the contact number and email.
+     *
+     * @return the updated supplier
+     */
     @Transactional
     public SupplierResponse updateSupplier(Long supplierId, SupplierRequest request, String actorUsername) {
         Supplier supplier = supplierRepository.findById(supplierId)
@@ -220,7 +244,7 @@ public class SupplierService {
         }
 
         Supplier updated = supplierRepository.save(supplier);
-        recordAudit(actorUsername, "UPDATE_SUPPLIER", supplierId,
+        auditRecorder.recordByActor(actorUsername, "UPDATE_SUPPLIER", "supplier", supplierId,
                 "Updated supplier: " + updated.getSupplierName());
 
         long count = 0L;
@@ -233,6 +257,7 @@ public class SupplierService {
         return toResponse(updated, count);
     }
 
+    /** Archives a supplier. */
     @Transactional
     public void archiveSupplier(Long supplierId, String actorUsername) {
         Supplier supplier = supplierRepository.findById(supplierId)
@@ -245,10 +270,11 @@ public class SupplierService {
 
         supplier.setStatus("Archived");
         supplierRepository.save(supplier);
-        recordAudit(actorUsername, "ARCHIVE_SUPPLIER", supplierId,
+        auditRecorder.recordByActor(actorUsername, "ARCHIVE_SUPPLIER", "supplier", supplierId,
                 "Archived supplier: " + supplier.getSupplierName());
     }
 
+    /** Moves a supplier to the Deleted Folder. */
     @Transactional
     public void moveToTrash(Long supplierId, String actorUsername) {
         Supplier supplier = supplierRepository.findById(supplierId)
@@ -258,7 +284,7 @@ public class SupplierService {
         supplier.setStatus("Deleted");
         supplier.setDeletedAt(OffsetDateTime.now());
         supplierRepository.save(supplier);
-        recordAudit(actorUsername, "TRASH_SUPPLIER", supplierId,
+        auditRecorder.recordByActor(actorUsername, "TRASH_SUPPLIER", "supplier", supplierId,
                 "Moved supplier to trash: " + supplier.getSupplierName());
     }
 
@@ -336,17 +362,5 @@ public class SupplierService {
                 .unitOfMeasurement(p.getUnitOfMeasurement())
                 .status(p.getStatus())
                 .build();
-    }
-
-    private void recordAudit(String actorUsername, String action, Long entityId, String details) {
-        User actor = actorUsername == null ? null
-                : userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
-        auditLogRepository.save(AuditLog.builder()
-                .user(actor)
-                .action(action)
-                .entityType("supplier")
-                .entityId(entityId)
-                .details(details)
-                .build());
     }
 }

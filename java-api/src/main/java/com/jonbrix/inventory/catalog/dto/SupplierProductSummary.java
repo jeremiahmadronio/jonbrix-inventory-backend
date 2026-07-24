@@ -5,6 +5,7 @@ import lombok.Getter;
 
 import java.math.BigDecimal;
 
+/** Condensed product row shown within a supplier's detail view. */
 @Getter
 @Builder
 public class SupplierProductSummary {

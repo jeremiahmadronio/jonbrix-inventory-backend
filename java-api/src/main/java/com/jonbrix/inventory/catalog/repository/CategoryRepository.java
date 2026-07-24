@@ -10,6 +10,10 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Spring Data repository for {@link Category}. Supports name uniqueness checks
+ * and clearing parent references when a parent category is deleted.
+ */
 @Repository
 public interface CategoryRepository extends JpaRepository<Category, Long> {
 

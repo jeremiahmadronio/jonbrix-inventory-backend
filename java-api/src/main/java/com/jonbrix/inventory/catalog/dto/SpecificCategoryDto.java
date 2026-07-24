@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+/** A specific (sub) category belonging to a parent category. */
 @Getter
 @Setter
 @Builder

@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+/** Validated payload for creating or updating a supplier. */
 @Getter
 @Setter
 @NoArgsConstructor

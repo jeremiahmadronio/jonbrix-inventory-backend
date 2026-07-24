@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
+/** Category payload including product counts and its specific categories. */
 @Getter
 @Builder
 @NoArgsConstructor

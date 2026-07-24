@@ -5,6 +5,10 @@ import lombok.Getter;
 
 import java.util.List;
 
+/**
+ * A page of supplier summaries with pagination metadata and aggregate counts
+ * (total/active/inactive suppliers and linked products).
+ */
 @Getter
 @Builder
 public class SupplierPageResponse {
@@ -15,6 +19,7 @@ public class SupplierPageResponse {
     private int totalPages;
     private Summary summary;
 
+    /** Aggregate supplier counts shown alongside the page. */
     @Getter
     @Builder
     public static class Summary {

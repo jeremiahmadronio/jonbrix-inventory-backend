@@ -1,7 +1,5 @@
 package com.jonbrix.inventory.catalog.service;
 
-import com.jonbrix.inventory.auth.model.User;
-import com.jonbrix.inventory.auth.repository.UserRepository;
 import com.jonbrix.inventory.catalog.dto.CategoryRequest;
 import com.jonbrix.inventory.catalog.dto.CategoryResponse;
 import com.jonbrix.inventory.catalog.dto.SpecificCategoryDto;
@@ -10,8 +8,7 @@ import com.jonbrix.inventory.catalog.model.SpecificCategory;
 import com.jonbrix.inventory.catalog.repository.CategoryRepository;
 import com.jonbrix.inventory.catalog.repository.ProductRepository;
 import com.jonbrix.inventory.catalog.repository.SpecificCategoryRepository;
-import com.jonbrix.inventory.shared.audit.model.AuditLog;
-import com.jonbrix.inventory.shared.audit.repository.AuditLogRepository;
+import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
@@ -28,6 +25,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * Category management: listing categories with their product counts, create/update
+ * with nested specific-category sync, and deletion with optional product reassignment.
+ * Audit-log writing is delegated to the shared {@link AuditRecorder}.
+ */
 @Service
 @RequiredArgsConstructor
 public class CategoryService {
@@ -35,9 +37,9 @@ public class CategoryService {
     private final CategoryRepository categoryRepository;
     private final SpecificCategoryRepository specificCategoryRepository;
     private final ProductRepository productRepository;
-    private final UserRepository userRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final AuditRecorder auditRecorder;
 
+    /** Lists all categories (excluding the special "Services" category) with their specific categories and product counts. */
     @Transactional(readOnly = true)
     public List<CategoryResponse> listCategories() {
         Map<Long, Long> activeCounts = toCountMap(productRepository.countActiveProductsByCategory());
@@ -62,6 +64,11 @@ public class CategoryService {
                 .toList();
     }
 
+    /**
+     * Creates a category with its specific categories.
+     *
+     * @return the created category
+     */
     @Transactional
     public CategoryResponse createCategory(CategoryRequest request, String actorUsername) {
         String name = request.getCategoryName().trim();
@@ -78,11 +85,16 @@ public class CategoryService {
         Category saved = categoryRepository.save(category);
         List<SpecificCategoryDto> savedChildren = syncSpecificCategories(saved, request.getSpecificCategories());
 
-        recordAudit(actorUsername, "CREATE_CATEGORY", saved.getCategoryId(),
+        auditRecorder.recordByActor(actorUsername, "CREATE_CATEGORY", "category", saved.getCategoryId(),
                 "Created category: " + saved.getCategoryName());
         return toResponse(saved, 0L, 0L, savedChildren);
     }
 
+    /**
+     * Updates a category's name, parent, and specific categories.
+     *
+     * @return the updated category
+     */
     @Transactional
     public CategoryResponse updateCategory(Long categoryId, CategoryRequest request, String actorUsername) {
         Category category = categoryRepository.findById(categoryId)
@@ -104,11 +116,16 @@ public class CategoryService {
                 .getOrDefault(categoryId, 0L);
         long totalCount = productRepository.countByCategoryCategoryId(categoryId);
 
-        recordAudit(actorUsername, "UPDATE_CATEGORY", categoryId,
+        auditRecorder.recordByActor(actorUsername, "UPDATE_CATEGORY", "category", categoryId,
                 "Updated category: " + updated.getCategoryName());
         return toResponse(updated, activeCount, totalCount, syncedChildren);
     }
 
+    /**
+     * Deletes a category, optionally reassigning its products to another category first.
+     *
+     * @param reassignToCategoryId target category for the products currently assigned here
+     */
     @Transactional
     public void deleteCategory(Long categoryId, Long reassignToCategoryId, String actorUsername) {
         Category category = categoryRepository.findById(categoryId)
@@ -130,14 +147,14 @@ public class CategoryService {
                     .orElseThrow(() -> new ResourceNotFoundException("Replacement category not found."));
 
             int movedCount = productRepository.reassignCategory(categoryId, target);
-            recordAudit(actorUsername, "REASSIGN_CATEGORY_PRODUCTS", categoryId,
+            auditRecorder.recordByActor(actorUsername, "REASSIGN_CATEGORY_PRODUCTS", "category", categoryId,
                     "Moved " + movedCount + " product(s) from '" + category.getCategoryName()
                             + "' to '" + target.getCategoryName() + "'");
         }
 
         categoryRepository.clearParentReference(categoryId);
         categoryRepository.delete(category);
-        recordAudit(actorUsername, "DELETE_CATEGORY", categoryId,
+        auditRecorder.recordByActor(actorUsername, "DELETE_CATEGORY", "category", categoryId,
                 "Deleted category: " + category.getCategoryName());
     }
 
@@ -252,17 +269,5 @@ public class CategoryService {
                 .totalProductCount(totalCount)
                 .specificCategories(specificCategories)
                 .build();
-    }
-
-    private void recordAudit(String actorUsername, String action, Long entityId, String details) {
-        User actor = actorUsername == null ? null
-                : userRepository.findActiveByUsernameIgnoreCase(actorUsername).orElse(null);
-        auditLogRepository.save(AuditLog.builder()
-                .user(actor)
-                .action(action)
-                .entityType("category")
-                .entityId(entityId)
-                .details(details)
-                .build());
     }
 }

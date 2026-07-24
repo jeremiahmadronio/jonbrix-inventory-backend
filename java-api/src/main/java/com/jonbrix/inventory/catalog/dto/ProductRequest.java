@@ -12,6 +12,7 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 
+/** Validated payload for creating or updating a product. */
 @Getter
 @Setter
 @NoArgsConstructor

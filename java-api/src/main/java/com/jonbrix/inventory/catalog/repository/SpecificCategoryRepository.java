@@ -6,6 +6,10 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
+/**
+ * Spring Data repository for {@link SpecificCategory}, exposing lookups sorted
+ * by name and scoped to a parent category.
+ */
 @Repository
 public interface SpecificCategoryRepository extends JpaRepository<SpecificCategory, Long> {
 

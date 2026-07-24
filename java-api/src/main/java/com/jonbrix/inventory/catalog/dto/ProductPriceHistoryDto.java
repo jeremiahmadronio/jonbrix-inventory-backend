@@ -6,6 +6,7 @@ import lombok.Getter;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
+/** A single entry in a product's price-change history. */
 @Getter
 @Builder
 public class ProductPriceHistoryDto {
