@@ -29,7 +29,7 @@ import java.util.TreeMap;
  */
 @Component
 @RequiredArgsConstructor
-class SalesReportAssembler {
+class   SalesReportAssembler {
 
     private final SaleRepository saleRepository;
     private final MechanicRepository mechanicRepository;
