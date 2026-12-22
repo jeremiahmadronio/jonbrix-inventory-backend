@@ -119,6 +119,22 @@ public class SystemSettingsService {
                 .orElse(true);
     }
 
+    /** Returns whether low-stock alerts are enabled (default true). */
+    @Transactional(readOnly = true)
+    public boolean isNotifyLowStockEnabled() {
+        return systemSettingRepository.findById(KEY_NOTIFY_LOW_STOCK)
+                .map(s -> Boolean.parseBoolean(s.getSettingValue()))
+                .orElse(true);
+    }
+
+    /** Returns whether purchase-order alerts are enabled (default true). */
+    @Transactional(readOnly = true)
+    public boolean isNotifyOrdersEnabled() {
+        return systemSettingRepository.findById(KEY_NOTIFY_ORDERS)
+                .map(s -> Boolean.parseBoolean(s.getSettingValue()))
+                .orElse(true);
+    }
+
     private void applyStoreSettings(UpdateSystemSettingsRequest req) {
         if (req.getStoreName() != null) {
             upsert(KEY_STORE_NAME, req.getStoreName().trim(), "Store display name for receipts and reports");

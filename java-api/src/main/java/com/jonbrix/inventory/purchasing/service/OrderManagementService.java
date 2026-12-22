@@ -25,6 +25,7 @@ import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.dto.PagedResponse;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
+import com.jonbrix.inventory.shared.notification.service.NotificationService;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -66,6 +67,7 @@ public class OrderManagementService {
     private final InventoryStockEventRepository stockEventRepository;
     private final UserRepository userRepository;
     private final AuditRecorder auditRecorder;
+    private final NotificationService notificationService;
 
     /** Returns the orders KPI summary: order, supplier-return, and customer-return counts. */
     @Transactional(readOnly = true)
@@ -310,6 +312,11 @@ public class OrderManagementService {
 
         auditRecorder.record(actor, "RECEIVE_PURCHASE_ORDER", "purchase_order", orderId,
                 "Received purchase order " + order.getOrderCode() + " and updated inventory stock");
+
+        notificationService.notifyPurchaseOrderReceived(
+                order.getOrderCode(),
+                order.getSupplier().getSupplierName(),
+                order.getItems().size());
 
         return toOrderDetails(order);
     }

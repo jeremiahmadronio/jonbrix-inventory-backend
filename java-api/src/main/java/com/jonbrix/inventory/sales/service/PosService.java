@@ -25,6 +25,7 @@ import com.jonbrix.inventory.sales.repository.SaleRepository;
 import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
+import com.jonbrix.inventory.shared.notification.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,6 +60,7 @@ public class PosService {
     private final UserRepository userRepository;
     private final PosShiftService posShiftService;
     private final AuditRecorder auditRecorder;
+    private final NotificationService notificationService;
 
     /** Lists active catalog products (with current stock) for the POS grid. */
     @Transactional(readOnly = true)
@@ -185,6 +187,12 @@ public class PosService {
                 inv.setExpected(nextQty);
                 inv.setActual(nextActual);
                 inventoryRepository.save(inv);
+
+                notificationService.notifyLowStockIfCrossed(
+                        product.getProductName(),
+                        currentQty,
+                        nextQty,
+                        inv.getReorderLevel() == null ? 0 : inv.getReorderLevel());
 
                 stockEvents.add(InventoryStockEvent.builder()
                         .inventory(inv)

@@ -12,6 +12,7 @@ import com.jonbrix.inventory.inventory.repository.InventoryStockEventRepository;
 import com.jonbrix.inventory.shared.audit.service.AuditRecorder;
 import com.jonbrix.inventory.shared.exception.BadRequestException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
+import com.jonbrix.inventory.shared.notification.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +32,7 @@ public class InventoryAdjustmentService {
     private final UserRepository userRepository;
     private final AuditRecorder auditRecorder;
     private final InventoryMapper inventoryMapper;
+    private final NotificationService notificationService;
 
     /**
      * Applies a single manual adjustment: restock, deduct, physical recount, or a
@@ -142,6 +144,19 @@ public class InventoryAdjustmentService {
                         + " (" + reorderBefore + " -> " + newReorderLevel + ")";
 
         auditRecorder.record(actor, "ADJUST_INVENTORY", "inventory", saved.getInventoryId(), auditSummary);
+
+        if (stockChanged && eventType != null) {
+            String productName = saved.getProduct().getProductName();
+            String sku = saved.getProduct().getSku();
+            String label = (sku == null || sku.isBlank()) ? productName : productName + " (" + sku + ")";
+            String message = switch (eventType) {
+                case "RESTOCK" -> "Restocked +" + (qtyAfter - qtyBefore) + " units to " + label + ".";
+                case "DEDUCT" -> "Deducted " + (qtyBefore - qtyAfter) + " units from " + label + ".";
+                default -> "Set " + label + " to " + qtyAfter + " units after a physical count.";
+            };
+            notificationService.notifyStockAdjustment(message);
+            notificationService.notifyLowStockIfCrossed(productName, qtyBefore, qtyAfter, saved.getReorderLevel());
+        }
 
         return inventoryMapper.toItemResponse(saved);
     }

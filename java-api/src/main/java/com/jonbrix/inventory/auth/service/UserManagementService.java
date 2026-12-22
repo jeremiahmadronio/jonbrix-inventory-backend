@@ -15,6 +15,7 @@ import com.jonbrix.inventory.shared.exception.DuplicateResourceException;
 import com.jonbrix.inventory.shared.exception.ForbiddenException;
 import com.jonbrix.inventory.shared.exception.ResourceNotFoundException;
 import com.jonbrix.inventory.shared.mail.EmailService;
+import com.jonbrix.inventory.shared.notification.service.NotificationService;
 import com.jonbrix.inventory.shared.security.TemporaryPasswordGenerator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -47,6 +48,7 @@ public class UserManagementService {
     private final TemporaryPasswordGenerator temporaryPasswordGenerator;
     private final RootAdminResolver rootAdminResolver;
     private final AuditRecorder auditRecorder;
+    private final NotificationService notificationService;
 
     /**
      * Builds the users dashboard summary: totals, logins today (Asia/Manila),
@@ -209,6 +211,8 @@ public class UserManagementService {
                 saved.getUserId(),
                 "Created user '" + saved.getUsername() + "' (" + saved.getFullName() + ") with role '" + role.getRoleName() + "' and emailed temporary password"
         );
+
+        notificationService.notifyNewUserCreated(saved.getUsername(), role.getRoleName());
 
         return toListItem(saved);
     }
