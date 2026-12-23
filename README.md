@@ -4,7 +4,7 @@ JONBRIX: A Web-Based Inventory and Sales Management System for JONBRIX Parts & A
 
 This is the REST API that powers the system.
 
-Live Demo: TODO: add link
+Live Demo: TODO: https://jonbrix-inventory-demoapp.vercel.app/login
 
 Frontend Repository: [https://github.com/jeremiahmadronio/jonbrix-inventory-frontend](https://github.com/jeremiahmadronio/jonbrix-inventory-frontend)
 
